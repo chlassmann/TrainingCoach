@@ -301,7 +301,19 @@ function renderIndex(query) {
 
   html = html.replace(
     '<title>Trainingscoach</title>',
-    '<title>Trainingscoach</title>\n<meta name="description" content="Hypertrophie- und Krafttrainings-Webapp mit Firebase-Firestore-Datenbank, Tagesplanung, Trainings-Runner, Wochenvolumen, Körper-Tracking und Ausblick.">\n<meta property="og:title" content="Trainingscoach">\n<meta property="og:description" content="Hypertrophie- und Krafttrainings-Webapp mit Firebase-Firestore-Datenbank.">\n<style>body.ws-gated main, body.ws-gated #flow-nav, body.ws-gated #flow-menu-btn { visibility: hidden; pointer-events: none; }</style>'
+    '<title>Trainingscoach</title>\n' +
+      '<meta name="description" content="Hypertrophie- und Krafttrainings-Webapp mit Firebase-Firestore-Datenbank, Tagesplanung, Trainings-Runner, Wochenvolumen, Körper-Tracking und Ausblick.">\n' +
+      '<meta property="og:title" content="Trainingscoach">\n' +
+      '<meta property="og:description" content="Hypertrophie- und Krafttrainings-Webapp mit Firebase-Firestore-Datenbank.">\n' +
+      '<link rel="manifest" href="/manifest.json">\n' +
+      '<meta name="theme-color" content="#101418">\n' +
+      '<meta name="mobile-web-app-capable" content="yes">\n' +
+      '<meta name="apple-mobile-web-app-capable" content="yes">\n' +
+      '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">\n' +
+      '<meta name="apple-mobile-web-app-title" content="Coach">\n' +
+      '<link rel="apple-touch-icon" href="/apple-touch-icon.png">\n' +
+      '<link rel="icon" type="image/svg+xml" href="/icon.svg">\n' +
+      '<style>body.ws-gated main, body.ws-gated #flow-nav, body.ws-gated #flow-menu-btn { visibility: hidden; pointer-events: none; }</style>'
   );
   html = html.replace('<body>', '<body class="ws-gated">');
 
@@ -346,6 +358,12 @@ app.use(
     setHeaders: (res, filePath) => {
       if (filePath.endsWith('workspace_client.js')) {
         res.setHeader('Cache-Control', 'no-store');
+      } else if (filePath.endsWith('sw.js')) {
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Service-Worker-Allowed', '/');
+      } else if (filePath.endsWith('manifest.json')) {
+        res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
       }
     },
   })
@@ -355,21 +373,68 @@ app.get('/health', (_req, res) => {
   res.json({ ok: true, storage: 'firestore', buildId: dist.buildId, rulesHash: dist.rulesHash });
 });
 
-// Check Firestore workspace initialization status
+// Sliding-window API rate limiter (protects Firestore against runaway client loops / scripts without extra Cloud Functions or DB reads).
+const API_RATE_WINDOW_MS = 60_000;
+const API_RATE_MAX_PER_KEY = 120;
+/** @type {Map<string, { count: number, resetAt: number }>} */
+const apiRateBuckets = new Map();
+
+function apiRateLimitKey(req) {
+  return String(req.ip || req.socket?.remoteAddress || 'unknown');
+}
+
+app.use('/api', (req, res, next) => {
+  const now = Date.now();
+  const key = apiRateLimitKey(req);
+  let bucket = apiRateBuckets.get(key);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + API_RATE_WINDOW_MS };
+    apiRateBuckets.set(key, bucket);
+    if (apiRateBuckets.size > 500) {
+      for (const [k, b] of apiRateBuckets) {
+        if (now >= b.resetAt) apiRateBuckets.delete(k);
+      }
+    }
+  }
+  bucket.count += 1;
+  if (bucket.count > API_RATE_MAX_PER_KEY) {
+    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSec));
+    return res.status(429).json({
+      error: `Zu viele Anfragen (Schutz vor Endlosschleifen). Bitte in ${retryAfterSec} s erneut versuchen.`,
+    });
+  }
+  return next();
+});
+
+// Check Firestore workspace initialization status (0 Firestore reads when the user's cache is warm)
 app.get('/api/db/status', async (req, res) => {
   const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
+    const cached = workspaceCache.peek(auth.user.uid);
+    if (cached) {
+      const sheets = cached.runtime.spreadsheet.getSheets().map((/** @type {any} */ sh) => ({
+        values: typeof sh._getRawMatrix === 'function' ? sh._getRawMatrix() : [],
+      }));
+      return res.json({
+        initialized: true,
+        tabCount: sheets.length,
+        totalRows: countTotalRows(sheets),
+        syncedAt: cached.syncedAt,
+        fromCache: true,
+      });
+    }
     const workspace = await getWorkspaceDoc(auth.idToken, auth.user.uid);
     if (!workspace || Number(workspace.tabCount || 0) <= 0) {
       return res.json({ initialized: false, workspace: workspace || null });
     }
-    const cached = workspaceCache.peek(auth.user.uid);
     return res.json({
       initialized: true,
       workspace,
-      tabCount: Number(workspace.tabCount || cached?.meta?.tabs?.length || 0),
-      syncedAt: cached?.syncedAt || workspace.updatedAt || new Date().toISOString(),
+      tabCount: Number(workspace.tabCount || 0),
+      totalRows: null,
+      syncedAt: workspace.updatedAt || new Date().toISOString(),
     });
   } catch (err) {
     return sendError(res, err);
@@ -986,17 +1051,22 @@ app.post('/api/db/catalog-sync', async (req, res) => {
   }
 });
 
-// Device-independent client state (training session snapshot, readiness gate): every call checks the table's meta doc in Firestore
-// (1 read) so a second device sees the latest save; the chunks are only re-read when another writer changed them. Writes serialise
-// per user and use Rev-based conflict detection (client_state.mjs).
-/** @type {Map<string, { values: any[][], persistedState: Map<string, any> }>} */
+// Device-independent client state (training session snapshot, readiness gate): reads reuse the fresh cache for 10 s (coalescing
+// parallel runner+safety boot loads into 1 Firestore read); writes always check the table's meta doc in Firestore so cross-device
+// conflict detection (Rev / 409) stays strict, and skip Firestore writes completely when the payload is unchanged.
+const CLIENT_STATE_GET_TTL_MS = 10_000;
+/** @type {Map<string, { values: any[][], persistedState: Map<string, any>, checkedAt: number }>} */
 const clientStateCache = new Map();
 
-/** @param {{ idToken: string, user: { uid: string } }} auth */
-async function loadClientState(auth) {
+/** @param {{ idToken: string, user: { uid: string } }} auth @param {{ maxStaleMs?: number }} [opts] */
+async function loadClientState(auth, opts = {}) {
   const cached = clientStateCache.get(auth.user.uid) || null;
+  const maxStaleMs = Number(opts.maxStaleMs || 0);
+  if (cached && maxStaleMs > 0 && Date.now() - cached.checkedAt < maxStaleMs) {
+    return cached;
+  }
   const fresh = await loadSingleTableIfChanged(auth.idToken, auth.user.uid, CLIENT_STATE_TABLE, cached);
-  const entry = { values: fresh.values, persistedState: fresh.persistedState };
+  const entry = { values: fresh.values, persistedState: fresh.persistedState, checkedAt: Date.now() };
   clientStateCache.set(auth.user.uid, entry);
   return entry;
 }
@@ -1005,8 +1075,8 @@ app.get('/api/state', async (req, res) => {
   const auth = await requireFirebaseAuth(req, res);
   if (!auth) return;
   try {
-    // not queued behind RPCs/job drains: a read is safe without the lock (the cache entry is validated by `updatedAt`)
-    const { values } = await loadClientState(auth);
+    // not queued behind RPCs/job drains: a read is safe without the lock (validated within CLIENT_STATE_GET_TTL_MS)
+    const { values } = await loadClientState(auth, { maxStaleMs: CLIENT_STATE_GET_TTL_MS });
     /** @type {Record<string, any>} */
     const items = {};
     for (const [k, e] of parseStateMatrix(values)) items[k] = publicEntry(e);
@@ -1022,10 +1092,10 @@ app.put('/api/state/:key', async (req, res) => {
   const key = String(req.params.key || '');
   try {
     const out = await enqueueForUser(auth.user.uid, async () => {
-      const { values, persistedState } = await loadClientState(auth);
+      const { values, persistedState } = await loadClientState(auth, { maxStaleMs: 0 });
       const map = parseStateMatrix(values);
       const r = applyStatePut(map, key, req.body || {}, new Date().toISOString());
-      if (!r.ok) return r;
+      if (!r.ok || r.unchanged) return r;
       const nextValues = stateToMatrix(map);
       // a copy of the diff state: on a failed save the cache keeps the old one and the next call re-checks Firestore
       const nextState = new Map(persistedState);
@@ -1035,11 +1105,15 @@ app.put('/api/state/:key', async (req, res) => {
         clientStateCache.delete(auth.user.uid);
         throw err;
       }
-      clientStateCache.set(auth.user.uid, { values: storedMatrix(CLIENT_STATE_TABLE, nextValues), persistedState: nextState });
+      clientStateCache.set(auth.user.uid, {
+        values: storedMatrix(CLIENT_STATE_TABLE, nextValues),
+        persistedState: nextState,
+        checkedAt: Date.now(),
+      });
       return r;
     });
     if (!out.ok) return res.status(out.status).json({ error: out.error, current: out.current || null });
-    return res.json({ ok: true, entry: out.entry });
+    return res.json({ ok: true, entry: out.entry, unchanged: Boolean(out.unchanged) });
   } catch (err) {
     return sendError(res, err);
   }

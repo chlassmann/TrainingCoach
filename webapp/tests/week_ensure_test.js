@@ -212,5 +212,59 @@ test('manual re-plan (api_enqueueJob horizon_update): weeks are ensured before t
   assert.strictEqual(bad.enqueued.length, 0);
 });
 
+test('horizon_update fills standard gym/time defaults when outlook fields are missing and bounds horizon lookup to 14 days', () => {
+  const OutlookCore = require('../server/outlook_core.js');
+  const PlanRevisionCore = require('../server/plan_revision_core.js');
+  const AgentsCore = require('../server/agents_core.js');
+
+  const r = world();
+  const rc = r.ctx;
+  Object.assign(rc, {
+    OutlookCore, PlanRevisionCore, AgentsCore,
+    API_SETS_WINDOW_ROWS: 100,
+    Api_readTail_: () => ({ header: [], rows: [] }),
+    Api_params_: () => ({ 'time.cap.weekday': 60, 'time.cap.weekend': 75 }),
+    ApiScreens_muscleGroups_: () => [],
+    ApiPlan_readPlanInputs_: () => ({ exercises: [], exerciseMuscle: [], gyms: [{ Gym_ID: 'GYM_std', Active: 'TRUE', Equipment_Class: 'full' }] }),
+    ApiJobs_planningContext_: () => ({ frozenWeek: { days: [] }, weekExerciseDates: {} })
+  });
+  rc.Rules.buildVolumeInput = () => ({ params: {}, rows: [], aliasMap: {}, exerciseMap: {} });
+  rc.Rules.volumeWeek = () => ({ byGroup: {} });
+  rc.Rules.tableObjects = () => [];
+  const fakeSs = { getSpreadsheetTimeZone: () => 'UTC', getSheetByName: () => null };
+
+  // Missing Gym_ID & Time_Budget_Min on Saturday 2027-01-02 -> uses standard gym (GYM_std) & weekend cap (75)
+  rc.ApiJobs_outlookRows_ = () => [{ Date: '2027-01-02', Training: 'yes', Gym_ID: '', Time_Budget_Min: '' }];
+  const loaded = rc.ApiJobs_loadRaw_(fakeSs, { date: '2027-01-01' }, true);
+  assert.strictEqual(loaded.raw.gymId, 'GYM_std');
+  assert.strictEqual(loaded.raw.timeBudgetMin, 75);
+
+  // When literally no active gym exists at all -> still reports OUTLOOK_INCOMPLETE with exact date & field
+  rc.ApiPlan_readPlanInputs_ = () => ({ exercises: [], exerciseMuscle: [], gyms: [] });
+  assert.throws(
+    () => rc.ApiJobs_loadRaw_(fakeSs, { date: '2027-01-01' }, true),
+    (/** @type {any} */ e) => e && e.code === 'OUTLOOK_INCOMPLETE' && /2027-01-02/.test(e.message) && /Gym/.test(e.message) && !/Zeitbudget/.test(e.message)
+  );
+
+  // Row outside 14-day window -> ignored (no confirmed training day in horizon)
+  rc.ApiPlan_readPlanInputs_ = () => ({ exercises: [], exerciseMuscle: [], gyms: [{ Gym_ID: 'GYM_std', Active: 'TRUE' }] });
+  rc.ApiJobs_outlookRows_ = () => [{ Date: '2027-01-25', Training: 'yes', Gym_ID: '', Time_Budget_Min: '' }];
+  assert.throws(
+    () => rc.ApiJobs_loadRaw_(fakeSs, { date: '2027-01-01' }, true),
+    (/** @type {any} */ e) => e && e.code === 'OUTLOOK_INCOMPLETE' && /Kein bestätigter Trainingstag/.test(e.message)
+  );
+
+  // AgentsCore marks OUTLOOK_INCOMPLETE as permanent (no retries)
+  const err = Object.assign(new Error('2027-01-02: Gym im Ausblick fehlt oder ist ungültig.'), { code: 'OUTLOOK_INCOMPLETE' });
+  const jobRes = AgentsCore.executeJob(
+    { Job_ID: 'JOB_weekplan_2027-01-01', Op_ID: 'OP_weekplan_2027-01-01', Type: 'horizon_update', Params_Json: JSON.stringify({ date: '2027-01-01' }) },
+    { findProposalByJob: () => null, loadInput: () => { throw err; }, nowIso: () => '2027-01-01T08:00:00Z' }
+  );
+  assert.strictEqual(jobRes.ok, false);
+  assert.strictEqual(jobRes.permanent, true);
+  assert.ok(/^OUTLOOK_INCOMPLETE: /.test(String(jobRes.error)));
+  assert.ok(/2027-01-02/.test(String(jobRes.error)) && /Gym/.test(String(jobRes.error)));
+});
+
 if (failed) { console.error(failed + ' week_ensure tests FAILED'); process.exit(1); }
 console.log('all week_ensure tests passed');

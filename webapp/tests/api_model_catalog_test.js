@@ -452,5 +452,26 @@ test('ApiJobs_weekPlanRun_("catchup"): app start after a missed week-start day p
   assert.strictEqual(h.sheets.Jobs.data.length - 1, 2);
 });
 
+test('ApiJobs_weekPlanRun_("catchup"): suppresses repeated -rN retries after OUTLOOK_INCOMPLETE until outlook is fixed', () => {
+  const h = harness([{ Key: 'week_start_day', Value: 'fri', Type: 'text' }]);
+  h.run('ApiJobs_todayIso_ = function () { return "2027-01-01"; };');
+  h.run('ApiWeekPlan_ensure_ = function () { return { ok: true, weeks: [] }; }; ApiWeekPlan_addDays_ = function (d, n) { return "2027-01-15"; };');
+  const hdr = h.sheets.Jobs.data[0];
+  const makeRow = (/** @type {string} */ id, /** @type {string} */ op, /** @type {string} */ status, /** @type {string} */ err) => hdr.map((/** @type {string} */ col) => ({ Job_ID: id, Op_ID: op, Type: 'horizon_update', Status: status, Error: err }[col] || ''));
+  h.sheets.Jobs.data.push(makeRow('JOB_weekplan_2027-01-01', 'OP_weekplan_2027-01-01', 'failed', 'ERROR: old'));
+  h.sheets.Jobs.data.push(makeRow('JOB_weekplan_2027-01-01-r2', 'OP_weekplan_2027-01-01-r2', 'failed', 'OUTLOOK_INCOMPLETE: 2027-01-02: Gym fehlt.'));
+  // Still incomplete -> no -r3 retry created
+  h.run('OutlookCore = { applyToDays: function () { return { days: [{ date: "2027-01-02", gymId: "", minutes: 0 }] }; } }; ApiJobs_outlookRows_ = function () { return [{}]; };');
+  const skip = h.run('ApiJobs_weekPlanRun_("catchup")');
+  assert.strictEqual(skip.triggered, false, JSON.stringify(skip));
+  assert.strictEqual(skip.reason, 'outlook_incomplete');
+  assert.strictEqual(h.sheets.Jobs.data.length - 1, 2);
+  // Once outlook is complete -> retries automatically
+  h.run('OutlookCore = { applyToDays: function () { return { days: [{ date: "2027-01-02", gymId: "GYM_a", minutes: 60 }] }; } };');
+  const resume = h.run('ApiJobs_weekPlanRun_("catchup")');
+  assert.strictEqual(resume.triggered, true, JSON.stringify(resume));
+  assert.strictEqual(h.sheets.Jobs.data.length - 1, 3);
+});
+
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all api_model_catalog tests passed');

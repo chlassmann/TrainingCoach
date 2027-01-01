@@ -8,11 +8,11 @@
 // Write errors no longer drop the cache: the tables of the failed flush are saved again before the next request (after
 // MAX_SAVE_RETRIES failures the cache is rebuilt). A full hydrate every SAFETY_HYDRATE_MS catches deletes/renames elsewhere.
 
-export const CHECK_INTERVAL_MS = 15_000;
+export const CHECK_INTERVAL_MS = 60_000;
 export const FULL_REFRESH_MS = 120_000;
 export const CHECK_RETRY_MS = 10 * 60_000;
 /** Safety net: a full hydrate now and then catches what the change check cannot see (tables deleted or renamed elsewhere). */
-export const SAFETY_HYDRATE_MS = 30 * 60_000;
+export const SAFETY_HYDRATE_MS = 4 * 60 * 60_000;
 /** The change query looks this far behind the cursor: `updatedAt` is the time a write was received, which can be a little before
  * it became visible. Re-seen tables are skipped by their known `updatedAt`, so the overlap costs at most a few reads. */
 export const CURSOR_OVERLAP_MS = 10_000;

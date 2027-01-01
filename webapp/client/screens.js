@@ -923,17 +923,33 @@ var TcScreens = (function () {
       var d = weekData();
       var kids = [];
       var head = d ? 'Woche ' + deDate(d.weekStart) + ' – ' + deDate(d.weekEnd) : 'Woche';
+      var navBtns = [
+        h('button', { type: 'button', style: BTN, 'aria-label': 'Wochenplan anzeigen', onclick: function () { openWeekPlan(); } }, 'Wochenplan'),
+        h('button', { type: 'button', style: BTN, 'aria-label': 'Zum Ausblick wechseln', onclick: function () {
+          var doc = /** @type {any} */ (globalThis).document;
+          var btn = doc && doc.getElementById ? doc.getElementById('tab-btn-ausblick') : null;
+          if (btn && typeof btn.click === 'function') btn.click();
+        } }, 'Ausblick'),
+        h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); } }, 'Aktualisieren')
+      ];
       kids.push(h('div', { style: 'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin:0 0 8px;' }, [
         h('strong', null, head),
-        h('span', { class: 'btnrow', style: '' }, [
-          h('button', { type: 'button', style: BTN, 'aria-label': 'Wochenplan anzeigen', onclick: function () { openWeekPlan(); } }, 'Wochenplan'),
-          h('button', { type: 'button', style: BTN, onclick: function () { loadWeek(); } }, 'Aktualisieren')])]));
+        h('span', { class: 'btnrow', style: '' }, navBtns)]));
       if (st.weekErr) kids.push(note(st.weekErr, 'var(--bad)'));
       var pend = ctx.queue && ctx.queue.pending ? ctx.queue.pending() : 0;
       if (pend > 0) kids.push(note(pend + ' Einträge sind noch nicht gesendet und fehlen in diesen Zahlen.', 'var(--warn)'));
       if (!d) { kids.push(card('', [note('Keine Daten vorhanden. Mit Verbindung "Aktualisieren" tippen.')])); inboxCards().forEach(function (n) { kids.push(n); }); if (st.wpOpen) kids.push(weekPlanOverlay()); return kids; }
       var hint = unmappedHint(d); if (hint) kids.push(hint);
-      kids.push(card('Sätze je Muskelgruppe (Fr–Do)', (d.groups || []).map(groupRow).concat([
+      var grps = d.groups || [];
+      var inTarget = grps.filter(function (/** @type {any} */ g) { return g.status === 'in_target' || g.status === 'ok'; }).length;
+      var inAcc = grps.filter(function (/** @type {any} */ g) { return g.status === 'acceptable'; }).length;
+      var totalFrac = grps.reduce(function (/** @type {number} */ s, /** @type {any} */ g) { return s + (Number(g.frac) || 0); }, 0);
+      var summaryStrip = grps.length ? h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px 14px;padding:8px 10px;margin:0 0 10px;background:var(--card2);border:1px solid var(--ln);border-radius:var(--tc-radius);font-size:var(--tc-font-sm);' }, [
+        h('span', null, [h('strong', null, inTarget + ' / ' + grps.length), ' im Ziel']),
+        inAcc > 0 ? h('span', null, [h('strong', null, String(inAcc)), ' akzeptabel']) : null,
+        h('span', null, [h('strong', null, fmtNum(totalFrac)), ' Sätze gesamt'])
+      ]) : null;
+      kids.push(card('Sätze je Muskelgruppe (Fr–Do)', [summaryStrip].concat(grps.map(groupRow), [
         note(d.fromBootstrap ? 'Stand: beim Start geladen (Zwischenspeicher).' : 'Stand ' + (st.weekAt || 'zuletzt geladen') + '. Fraktionale harte Sätze, indirekte Arbeit zählt halb; Aufwärmsätze und Sätze mit mehr als 4 RIR zählen nicht.'),
         d.partial ? note('Die Woche läuft noch: Werte unter dem Korridor sind noch kein Fehler.') : null,
       ])));

@@ -251,14 +251,28 @@ function ApiJobs_loadRaw_(ss, p, horizon) {
   var ki = ct.header.indexOf('Key'), vi2 = ct.header.indexOf('Value');
   if (ki >= 0 && vi2 >= 0) ct.rows.forEach(function (r) { cycle[String(r[ki])] = r[vi2]; });
   var gate = AgentsCore.parseGate(cycle.Gate_State); // fails CLOSED: a missing/garbled Gate_State is mode 'unknown' and blocks the planner (D7)
-  var day = OutlookCore.applyToDays([], ApiJobs_outlookRows_(ss)).days.filter(function (d) { return horizon ? d.date > p.date : d.date === p.date; })[0];
-  var dayCtx = PlanRevisionCore.dayContext(day || null, horizon ? {} : (p.dayOverride || {})); // B5: a revision's explicit p.dayOverride (gym/budget) wins over the outlook row; a horizon always plans from the outlook
-  if (!dayCtx.ok) throw new Error(dayCtx.err);
   var pin = ApiPlan_readPlanInputs_(ss, fmt, ['exercises', 'exerciseMuscle', 'gyms']);
+  var defaults = ApiJobs_outlookDefaults_(ss, ruleParams, pin.gyms);
+  var endDate = horizon ? new Date(Date.parse(p.date + 'T00:00:00Z') + 14 * 86400000).toISOString().slice(0, 10) : p.date;
+  var outlookRows = ApiJobs_outlookRows_(ss);
+  var scopeDays = OutlookCore.applyToDays([], outlookRows).days
+    .filter(function (d) { return horizon ? (d.date > p.date && d.date <= endDate) : d.date === p.date; })
+    .map(function (d) { return ApiJobs_applyOutlookDefaults_(d, defaults); });
+  var day = scopeDays[0] || null;
+  var dayCtx = PlanRevisionCore.dayContext(day, horizon ? {} : (p.dayOverride || {})); // B5: a revision's explicit p.dayOverride (gym/budget) wins over the outlook row; a horizon always plans from the outlook
+  if (!dayCtx.ok) {
+    if (day && (!day.gymId || !day.minutes)) throw ApiJobs_outlookIncompleteError_(day);
+    var dayErr = new Error(dayCtx.err);
+    dayErr.code = 'OUTLOOK_INCOMPLETE';
+    throw dayErr;
+  }
   var gym = null;
   pin.gyms.forEach(function (g) { if (String(g.Gym_ID) === dayCtx.gymId) gym = g; });
-  if (!gym) throw new Error('Gym im Ausblick ist unbekannt.');
-  var endDate = horizon ? new Date(Date.parse(p.date + 'T00:00:00Z') + 14 * 86400000).toISOString().slice(0, 10) : p.date;
+  if (!gym) {
+    var gymErr = new Error('Gym "' + dayCtx.gymId + '" im Ausblick (' + (day ? day.date : p.date) + ') ist unbekannt.');
+    gymErr.code = 'OUTLOOK_INCOMPLETE';
+    throw gymErr;
+  }
   var planContext = ApiJobs_planningContext_(ss, p.date, endDate, fmt);
   var findings = (Array.isArray(p.findings) ? p.findings : []).slice(0, 8).map(function (f) { return { rule: String(f.rule || '').slice(0, 40), fix: String(f.fix || '').slice(0, 600) }; }); // D164: 600 — a prompt adjust carries the current draft as one finding
   var pack = (typeof REPORT_DATA !== 'undefined' && REPORT_DATA && Array.isArray(REPORT_DATA.candidates)) ? REPORT_DATA : null; // D184: shipped evidence pack (report_data.gs); absent bundle copy = no candidates, planner runs unchanged
@@ -269,7 +283,7 @@ function ApiJobs_loadRaw_(ss, p, horizon) {
       timeBudgetMin: dayCtx.minutes, gate: gate, deload: p.deload === true, revisionFindings: findings,
       evidenceCandidates: pack ? pack.candidates : [], evidencePack: pack
     },
-    objs: objs, opt: opt
+    objs: objs, opt: opt, outlookDefaults: defaults
   };
 }
 
@@ -298,13 +312,100 @@ function ApiJobs_outlookRows_(ss) {
   return rows;
 }
 
+/** Standard gym (last session's active gym, else first active gym) and standard time budget (RuleParams time.cap.*, clamped 30..90). */
+function ApiJobs_outlookDefaults_(ss, ruleParams, gyms) {
+  var gymRows = Array.isArray(gyms) ? gyms : [];
+  if (!gymRows.length && ss && typeof ss.getSheetByName === 'function') {
+    var gSh = ss.getSheetByName('Gyms');
+    if (gSh && typeof Api_readTail_ === 'function' && typeof Rules !== 'undefined' && typeof Rules.tableObjects === 'function') {
+      var gt = Api_readTail_(gSh, 50);
+      if (gt && gt.header && gt.header.length) gymRows = Rules.tableObjects(gt);
+    }
+  }
+  var activeIds = gymRows
+    .filter(function (g) { return g && (!g.Active || String(g.Active).toUpperCase() === 'TRUE' || String(g.Active).trim() === '1'); })
+    .map(function (g) { return String(g.Gym_ID || '').trim(); })
+    .filter(Boolean);
+  var lastGym = '';
+  if (ss && typeof ss.getSheetByName === 'function' && typeof Api_readTail_ === 'function' && typeof Rules !== 'undefined' && typeof Rules.tableObjects === 'function') {
+    try {
+      var sSh = ss.getSheetByName('Sessions');
+      if (sSh) {
+        var win = typeof API_SESSIONS_WINDOW_ROWS === 'number' ? API_SESSIONS_WINDOW_ROWS : 200;
+        var st = Api_readTail_(sSh, win);
+        if (st && st.header && st.header.length) {
+          var sRows = Rules.tableObjects(st);
+          for (var i = sRows.length - 1; i >= 0; i--) {
+            var sg = String(sRows[i].Gym_ID || '').trim();
+            if (sg && /^GYM_[A-Za-z0-9_.:-]+$/.test(sg) && (!activeIds.length || activeIds.indexOf(sg) >= 0)) { lastGym = sg; break; }
+          }
+        }
+      }
+    } catch (e) { lastGym = ''; }
+  }
+  var gymId = '';
+  [lastGym, activeIds[0] || ''].forEach(function (g) {
+    if (!gymId && g && /^GYM_[A-Za-z0-9_.:-]+$/.test(g)) gymId = g;
+  });
+  var rp = ruleParams || {};
+  if (!Object.keys(rp).length && ss && typeof ss.getSheetByName === 'function' && typeof Api_readTail_ === 'function' && typeof Api_params_ === 'function') {
+    try {
+      var rpSh = ss.getSheetByName('RuleParams');
+      if (rpSh) rp = Api_params_(Api_readTail_(rpSh, 500));
+    } catch (e) { rp = {}; }
+  }
+  return {
+    gymId: gymId,
+    minutesFor: function (dateIso) {
+      var cap = (typeof OutlookCore !== 'undefined' && typeof OutlookCore.capFor === 'function')
+        ? OutlookCore.capFor(dateIso, rp)
+        : (function () {
+            var dw = new Date(Date.parse(String(dateIso) + 'T00:00:00Z')).getUTCDay();
+            var v = Number(rp[(dw === 0 || dw === 6) ? 'time.cap.weekend' : 'time.cap.weekday']);
+            return isFinite(v) && v > 0 ? v : 90;
+          })();
+      return Math.max(30, Math.min(90, Math.round(Number(cap) || 90)));
+    }
+  };
+}
+
+/** Fills missing gymId / minutes on an outlook day from the standard defaults. */
+function ApiJobs_applyOutlookDefaults_(day, defaults) {
+  if (!day) return day;
+  var out = Object.assign({}, day);
+  if (!out.gymId && defaults && defaults.gymId) out.gymId = defaults.gymId;
+  if (!out.minutes && defaults && typeof defaults.minutesFor === 'function') out.minutes = defaults.minutesFor(out.date);
+  return out;
+}
+
+/** Builds a German OUTLOOK_INCOMPLETE error naming the exact date and missing/invalid fields. */
+function ApiJobs_outlookIncompleteError_(day) {
+  var missing = [];
+  if (!day || !day.gymId) missing.push('Gym');
+  if (!day || !day.minutes) missing.push('Zeitbudget (30–90 Min)');
+  var err = new Error((day && day.date ? day.date + ': ' : '') + missing.join(' und ') + ' im Ausblick fehlt oder ist ungültig.');
+  err.code = 'OUTLOOK_INCOMPLETE';
+  return err;
+}
+
 /** AgentsCore input for daily_plan / horizon_update (the job type decides the scope). */
 function ApiJobs_loadInput_(ss, p, type) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) ApiWeekPlan_ensureOrThrow_(ss, p.date, type === 'horizon_update' ? ApiWeekPlan_addDays_(p.date, 14) : p.date); // B4: every needed week exists before the stored plan is read
   var r = ApiJobs_loadRaw_(ss, p, type === 'horizon_update');
   if (type === 'horizon_update') {
-    var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14, ApiJobs_outlookRows_(ss));
-    if (!days.length || days.some(function (day) { return !r.raw.frozenWeek.days.some(function (planned) { return planned.date === day.date && planned.gymId === day.gymId && Number(planned.minutes) === day.minutes; }); })) throw new Error('Konkreter Wochenplan für den Ausblick fehlt oder ist veraltet.');
+    var defaults = r.outlookDefaults || ApiJobs_outlookDefaults_(ss, r.raw.params, null);
+    var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 14, ApiJobs_outlookRows_(ss)).map(function (day) {
+      return ApiJobs_applyOutlookDefaults_(day, defaults);
+    });
+    var incomplete = days.filter(function (day) { return !day.gymId || !day.minutes; });
+    if (incomplete.length) throw ApiJobs_outlookIncompleteError_(incomplete[0]);
+    if (!days.length || days.some(function (day) {
+      return !r.raw.frozenWeek.days.some(function (planned) {
+        var pGym = planned.gymId || day.gymId;
+        var pMin = Number(planned.minutes) > 0 ? Number(planned.minutes) : day.minutes;
+        return planned.date === day.date && pGym === day.gymId && pMin === day.minutes;
+      });
+    })) throw new Error('Konkreter Wochenplan für den Ausblick fehlt oder ist veraltet.');
     r.raw.days = days;
     return AgentsCore.assembleHorizonInput(ApiJobs_learningRaw_(ss, r.raw, p.date));
   }
@@ -329,7 +430,10 @@ function ApiJobs_loadInput_(ss, p, type) {
 function ApiJobs_loadDeloadInput_(ss, p) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(String(p.date))) ApiWeekPlan_ensureOrThrow_(ss, p.date, ApiWeekPlan_addDays_(p.date, 7)); // B4: the next 5 split days may reach into the following week
   var r = ApiJobs_loadRaw_(ss, p, true);
-  var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 7, ApiJobs_outlookRows_(ss)).slice(0, 5);
+  var defaults = r.outlookDefaults || ApiJobs_outlookDefaults_(ss, r.raw.params, null);
+  var days = ReviewCore.horizonDays(ApiJobs_nextDay_(p.date), 7, ApiJobs_outlookRows_(ss)).slice(0, 5).map(function (day) {
+    return ApiJobs_applyOutlookDefaults_(day, defaults);
+  });
   var inp = AgentsCore.assembleHorizonInput(Object.assign({}, r.raw, { days: days }));
   var sh = ss.getSheetByName('WeekPlan');
   if (!sh) throw new Error('Gespeicherter Wochenplan fehlt.');
@@ -341,7 +445,9 @@ function ApiJobs_loadDeloadInput_(ss, p) {
   var setRows = ApiScale_apply_(ss, r.objs(r.opt('Sets', API_SETS_WINDOW_ROWS)));
   days.forEach(function (day) {
     var planned = (weeks[Rules.weekOf(day.date)] || []).filter(function (d) { return d.date === day.date; })[0];
-    if (!day.gymId || !day.minutes || !planned || !Array.isArray(planned.exercises) || planned.gymId !== day.gymId || Number(planned.minutes) !== day.minutes) throw new Error('Konkreter Wochenplan oder Ausblick für ' + day.date + ' fehlt oder ist veraltet.');
+    var pGym = planned ? (planned.gymId || day.gymId) : '';
+    var pMin = planned ? (Number(planned.minutes) > 0 ? Number(planned.minutes) : day.minutes) : 0;
+    if (!day.gymId || !day.minutes || !planned || !Array.isArray(planned.exercises) || pGym !== day.gymId || pMin !== day.minutes) throw new Error('Konkreter Wochenplan oder Ausblick für ' + day.date + ' fehlt oder ist veraltet.');
     day.rows = planned.exercises.map(function (e) { return { exercise_id: e.exerciseId, sets: e.sets, reps: e.reps }; });
     day.lastLoads = ReviewCore.pickLastLoads({ day: day.rows }, inp.exerciseMap, setRows, day.gymId, Rules.lastLoad);
   });
@@ -437,7 +543,7 @@ function ApiJobs_processNext_() {
       var failedJob = r.outcome === 'failed' || r.outcome === 'exhausted'; // error-only sheet log: a failed job is an ERROR row with its type and Error text (metadata only, no prompt/answer text)
       var jrow = null;
       if (failedJob && r.jobId) { try { jrow = ApiJobs_readJobs_(ss).filter(function (x) { return String(x.Job_ID) === String(r.jobId); })[0] || null; } catch (e) { jrow = null; } }
-      var expectedFail = jrow && /^(BUDGET|NOT_CONFIGURED|NO_ROUTE|GATE_BLOCKED|DECISION_PENDING)\b/.test(String(jrow.Error || '')); // expected permanent codes stay WARN (same split as Api_llm.gs), so an exhausted budget does not write one ERROR row per job
+      var expectedFail = jrow && /^(BUDGET|NOT_CONFIGURED|NO_ROUTE|GATE_BLOCKED|DECISION_PENDING|OUTLOOK_INCOMPLETE)\b/.test(String(jrow.Error || '')); // expected permanent codes stay WARN (same split as Api_llm.gs), so an exhausted budget or incomplete outlook does not write one ERROR row per job
       Api_log_(r.outcome === 'done' ? 'INFO' : failedJob && !expectedFail ? 'ERROR' : 'WARN', 'jobs_tick', 'job ' + (r.jobId || '') + ' -> ' + r.outcome + (jrow ? ' (' + String(jrow.Type) + '): ' + String(jrow.Error || '').slice(0, 200) : ''), { jobId: r.jobId || '', outcome: r.outcome });
     }
     if (r.outcome === 'done' && r.jobId) { // E-7 D141: actively notify after a finished post_review
@@ -753,6 +859,21 @@ function jobsTick_() {
  * false / omitted: always (time trigger, editor).
  * @param {boolean|string=} onlyOnFirstDay
  */
+/** Inspects the 14-day outlook horizon to see whether all confirmed training days have a valid gym and time budget (after applying standard defaults). */
+function ApiJobs_horizonOutlookStatus_(ss, today) {
+  if (typeof OutlookCore === 'undefined' || typeof ApiJobs_outlookRows_ !== 'function' || typeof ApiWeekPlan_addDays_ !== 'function') {
+    return { complete: true, incomplete: null, empty: false };
+  }
+  var endDate = ApiWeekPlan_addDays_(today, 14);
+  var defaults = ApiJobs_outlookDefaults_(ss, null, null);
+  var days = OutlookCore.applyToDays([], ApiJobs_outlookRows_(ss)).days
+    .filter(function (d) { return d.date > today && d.date <= endDate; })
+    .map(function (d) { return ApiJobs_applyOutlookDefaults_(d, defaults); });
+  if (!days.length) return { complete: false, incomplete: null, empty: true };
+  var bad = days.filter(function (d) { return !d.gymId || !d.minutes; })[0] || null;
+  return { complete: !bad, incomplete: bad, empty: false };
+}
+
 function ApiJobs_weekPlanRun_(onlyOnFirstDay) {
   var result = { triggered: false, alreadyQueued: false, caughtUp: false, reason: '', today: '', weekStart: '', weekStartDow: 5, created: false, jobId: '' };
   try {
@@ -768,13 +889,27 @@ function ApiJobs_weekPlanRun_(onlyOnFirstDay) {
     }
     var job = JobsCore.weekPlanJob(today, startDow);
     result.weekStart = job.weekStart;
-    if (onlyOnFirstDay === 'catchup' && !startDay) {
-      var exists = ApiJobs_readJobs_(ss).some(function (r) { return JobsCore.opIdIs(r.Op_ID, job.opId); });
-      if (exists) {
-        result.reason = 'already_planned';
-        return result;
+    if (onlyOnFirstDay === 'catchup') {
+      var allJobs = ApiJobs_readJobs_(ss);
+      var baseOp = JobsCore.ensureOpPrefix(job.opId);
+      var retryRe = new RegExp('^' + baseOp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(-r\\d+)?$');
+      var matchingJobs = allJobs.filter(function (r) { return JobsCore.opIdIs(r.Op_ID, job.opId) || retryRe.test(String(r.Op_ID || '')); });
+      if (!startDay) {
+        if (matchingJobs.length) {
+          result.reason = 'already_planned';
+          return result;
+        }
+        result.caughtUp = true;
+      } else if (matchingJobs.length) {
+        var latestJob = matchingJobs[matchingJobs.length - 1];
+        if (String(latestJob.Status || '') === 'failed' && /^OUTLOOK_INCOMPLETE\b/.test(String(latestJob.Error || ''))) {
+          var status = ApiJobs_horizonOutlookStatus_(ss, today);
+          if (!status.complete) {
+            result.reason = 'outlook_incomplete';
+            return result;
+          }
+        }
       }
-      result.caughtUp = true;
     }
     if (typeof ApiWeekPlan_ensure_ === 'function' && typeof ApiWeekPlan_addDays_ === 'function') {
       var weeks = ApiWeekPlan_ensure_(ss, today, ApiWeekPlan_addDays_(today, 14)); // B4: plan the weeks of the horizon first; a failure is logged and the job still runs, so the Jobs tab shows the real error

@@ -116,6 +116,42 @@ var TcFlow = (function () {
     return { gym: gym || null, bud: bud, noTraining: noTraining, hint: hint };
   }
 
+  /**
+   * Computes whether 1-click workout start (normal readiness) is available and its exact parameters.
+   * Disabled whenever today is blocked, painMode is active, Ausblick explicitly sets noTraining, or no gym is known yet.
+   * @param {{eff:{gym:string|null,bud:number|null,noTraining?:boolean}, lastGym:string, boot:any, safetyState:any, today:string, catalog?:any}} o
+   * @returns {{available:boolean, reason?:string, gym:string, gymName:string, bud:number, sleep:string, energy:number, code:string, alreadySaved:boolean}}
+   */
+  function quickStartPlan(o) {
+    var sf = o.safetyState || null;
+    if (sf && (sf.blocked || sf.painMode)) return { available: false, reason: 'safety', gym: '', gymName: '', bud: 0, sleep: '', energy: 0, code: '', alreadySaved: false };
+    var eff = o.eff || { gym: null, bud: null, noTraining: false };
+    if (eff.noTraining) return { available: false, reason: 'rest_day', gym: '', gymName: '', bud: 0, sleep: '', energy: 0, code: '', alreadySaved: false };
+    var b = o.boot || null;
+    var gym = String(eff.gym || o.lastGym || (b && b.session && b.session.gymId) || '').trim();
+    if (!gymRe().test(gym)) return { available: false, reason: 'no_gym', gym: '', gymName: '', bud: 0, sleep: '', energy: 0, code: '', alreadySaved: false };
+    var rawBud = eff.bud || (b && b.session && Number(b.session.timeBudgetMin)) || dayCap(b, o.today) || 60;
+    var bud = rawBud >= 10 && rawBud <= 240 ? Math.round(rawBud) : 60;
+    var sleep = 'B', energy = 2, code = 'B2', alreadySaved = false;
+    if (sf && sf.date === o.today && sf.code) {
+      var m = /^([ABC])([123])/.exec(String(sf.code));
+      if (m) { sleep = m[1]; energy = Number(m[2]); code = String(sf.code); alreadySaved = true; }
+    } else if (b) {
+      var rs = b.readinessState;
+      if (rs && rs.code && /^[AB][12]/.test(String(rs.code)) && !String(rs.sessionId || '')) {
+        sleep = String(rs.code).charAt(0);
+        energy = Number(String(rs.code).charAt(1));
+      } else if (b.bodyToday && b.bodyToday.sleepMin != null) {
+        var mins = Number(b.bodyToday.sleepMin);
+        if (isFinite(mins) && mins >= 420) sleep = 'A';
+      }
+      code = sleep + String(energy);
+    }
+    var gOpts = gymOptions(b, o.lastGym || '', o.catalog || null);
+    var match = gOpts.filter(function (x) { return x.id === gym; })[0];
+    return { available: true, gym: gym, gymName: match ? match.label : gymLabel(gym), bud: bud, sleep: sleep, energy: energy, code: code, alreadySaved: alreadySaved };
+  }
+
 
   /**
    * Issue #124 (8): central pending feedback for submit-style buttons (button.ok / .primary / [data-busy]).
@@ -237,7 +273,7 @@ var TcFlow = (function () {
       var el = doc.createElement(tag); var a = attrs || {};
       Object.keys(a).forEach(function (k) {
         var v = a[k]; if (v == null || v === false) return;
-        if (k === 'class') el.className = v; else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v); else if (k === 'value') el.value = v; else el.setAttribute(k, v === true ? '' : String(v));
+        if (k === 'class') el.className = v; else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v); else if (k === 'value') el.value = v; else if (k === 'checked') el.checked = !!v; else if (k === 'open') el.open = !!v; else el.setAttribute(k, v === true ? '' : String(v));
       });
       (typeof kids === 'string' ? [kids] : (kids || [])).forEach(function (/** @type {any} */ c) { if (c == null || c === false) return; el.appendChild(typeof c === 'string' ? doc.createTextNode(c) : c); });
       return el;
@@ -285,7 +321,7 @@ var TcFlow = (function () {
       if (otherMsg) otherMsg.textContent = '';
       otherOpen = false; setGym(v);
     }
-    function refreshSafety() { var s = ctx.safety && ctx.safety(); if (s && s.refresh) s.refresh(); }
+    function refreshSafety() { var s = ctx.safety && ctx.safety(); if (s && s.refresh) s.refresh(); renderQuickStart(); renderDetailsCards(); }
     /** @param {string} id */
     function setGym(id) { if (!gymRe().test(id)) return; var a = answers(); a.gym = id; save(); preload(); refreshSafety(); }
     /** @param {number} m */
@@ -323,6 +359,137 @@ var TcFlow = (function () {
         n.appendChild(h('button', { type: 'button', onclick: function () { go('koerper'); } }, 'Körperpaket ausfüllen'));
       } else n.hidden = true;
     }
+    var quickStartBusy = false;
+    var foldOpen = { offline: false, preview: false };
+    /** @returns {boolean} */
+    function isOfflineNow() { return typeof ctx.isOffline === 'function' ? !!ctx.isOffline() : false; }
+    /** @returns {boolean} */
+    function isManualOfflineNow() { return typeof ctx.isManualOffline === 'function' ? !!ctx.isManualOffline() : false; }
+    /** @returns {number} */
+    function pendingCountNow() { return typeof ctx.queuePending === 'function' ? Number(ctx.queuePending() || 0) : 0; }
+    /** @returns {any} */
+    function ensureHojeSlot(id, beforeId) {
+      if (!doc) return null;
+      var host = $('tab-heute'); if (!host) return null;
+      var existing = null;
+      var kids = host.children;
+      if (kids && kids.length) {
+        for (var i = 0; i < kids.length; i++) {
+          var c = kids[i];
+          if (c && (c.id === id || (c.getAttribute && c.getAttribute('id') === id))) { existing = c; break; }
+        }
+      }
+      if (existing) return existing;
+      var node = h('div', { id: id });
+      var ref = beforeId ? $(beforeId) : null;
+      if (host.insertBefore && ref && ref.parentNode === host) host.insertBefore(node, ref);
+      else host.appendChild(node);
+      return node;
+    }
+    /** 1-click workout start for normal readiness: commits readiness + gym/budget and enters the runner immediately. */
+    function runQuickStart() {
+      if (quickStartBusy || running || paused) return;
+      var sf = ctx.safety && ctx.safety();
+      var r = ctx.runner && ctx.runner();
+      if (!sf || !r) return;
+      var plan = quickStartPlan({ eff: effectiveAnswers(), lastGym: lastGym(), boot: boot(), safetyState: sf.getState ? sf.getState() : null, today: today(), catalog: formCatalog() });
+      if (!plan.available) return;
+      var a = answers();
+      a.gym = plan.gym; a.bud = plan.bud; save();
+      var committed = sf.quickCommit ? sf.quickCommit({ sleep: plan.sleep, energy: plan.energy }) : { ok: false, state: null };
+      if (!committed || !committed.ok) { refreshSafety(); return; }
+      quickStartBusy = true;
+      renderQuickStart();
+      var goRunner = typeof r.quickStart === 'function'
+        ? Promise.resolve(r.quickStart({ gymId: plan.gym, timeBudgetMin: plan.bud, readiness: committed.state && committed.state.code ? String(committed.state.code) : plan.code }))
+        : Promise.resolve({ started: typeof r.start === 'function' ? !!r.start({ gymId: plan.gym, timeBudgetMin: plan.bud }) : false });
+      goRunner.then(function (res) {
+        quickStartBusy = false;
+        if (res && res.needsReview && !running) { stage = 'plan'; apply(); return; }
+        if (!(res && res.started) && !running) { stage = 'plan'; apply(); return; }
+        renderQuickStart();
+      }, function () {
+        quickStartBusy = false;
+        if (!running) { stage = 'plan'; apply(); }
+      });
+    }
+    /** Renders the 1-click Schnellstart card above #safety-root when normal readiness start is safe and available. */
+    function renderQuickStart() {
+      var box = ensureHojeSlot('flow-quickstart', 'safety-root');
+      if (!box || !doc) return;
+      box.textContent = '';
+      var sf = ctx.safety && ctx.safety();
+      var plan = quickStartPlan({ eff: effectiveAnswers(), lastGym: lastGym(), boot: boot(), safetyState: sf && sf.getState ? sf.getState() : null, today: today(), catalog: formCatalog() });
+      if (tab !== 'heute' || stage !== 'before' || running || paused || !plan.available) { box.hidden = true; return; }
+      box.hidden = false;
+      var off = isOfflineNow();
+      var lbl = (off ? 'Offline-Schnellstart' : 'Schnellstart') + ' · ' + plan.code + ' · ' + plan.gymName + ' · ' + plan.bud + ' Min';
+      var sub = plan.alreadySaved
+        ? 'Bereitschaft ' + plan.code + ' übernommen – direkt ins Training'
+        : 'Normale Bereitschaft (kein Warnzeichen) – direkt ins Training';
+      var btn = h('button', { type: 'button', class: 'primary', id: 'flow-qs-btn', disabled: quickStartBusy ? 'disabled' : null, onclick: function () { runQuickStart(); } }, quickStartBusy ? 'Training startet …' : lbl);
+      box.appendChild(h('div', { class: 'qs-card' }, [btn, h('p', { class: 'qs-sub' }, sub)]));
+    }
+    /** Renders collapsible detail cards on Heute: (1) Offline-Modus & Synchronisierung, (2) Tages-Vorschau & Kontext. */
+    function renderDetailsCards() {
+      var box = ensureHojeSlot('flow-details', 'bootstrapInfo');
+      if (!box || !doc) return;
+      box.textContent = '';
+      if (tab !== 'heute' || running || paused) { box.hidden = true; return; }
+      box.hidden = false;
+      var off = isOfflineNow();
+      var manOff = isManualOfflineNow();
+      var pend = pendingCountNow();
+      var statusBadge = manOff ? 'Offline-Modus' : (off ? 'Keine Verbindung' : 'Online');
+      var sumText = 'Offline-Modus & Synchronisierung · ' + statusBadge + (pend > 0 ? ' · ' + pend + ' offen' : '');
+      var offBody = [];
+      if (typeof ctx.setOfflineMode === 'function') {
+        var chk = h('input', { type: 'checkbox', id: 'flow-offline-switch', checked: manOff, onchange: function (/** @type {any} */ ev) {
+          var v = !!(ev && ev.target ? ev.target.checked : !manOff);
+          ctx.setOfflineMode(v);
+        } });
+        offBody.push(h('label', { class: 'off-row' }, [chk, h('span', null, 'Offline-Modus (Training rein lokal protokollieren)')]));
+      }
+      var explain = manOff
+        ? 'Aktiv: Sätze und Bereitschaft werden rein lokal gespeichert und erst nach dem Ausschalten übertragen.'
+        : (off ? 'Gerät ohne Verbindung: Einträge bleiben lokal in der Warteschlange, bis wieder Empfang da ist.'
+          : 'Online: Einträge werden automatisch übertragen. Bei schlechtem Empfang im Studio kannst du den Offline-Modus aktivieren.');
+      offBody.push(h('p', { class: 'hint' }, explain));
+      offBody.push(h('p', { class: 'hint', id: 'flow-queue-info' }, pend === 0 ? 'Alle Einträge sind synchronisiert.' : (pend === 1 ? '1 Eintrag wartet lokal auf Übertragung.' : pend + ' Einträge warten lokal auf Übertragung.')));
+      if (pend > 0 && !off && typeof ctx.syncNow === 'function') {
+        offBody.push(h('button', { type: 'button', id: 'flow-sync-btn', onclick: function () { Promise.resolve(ctx.syncNow()).then(function () { renderDetailsCards(); }, function () { renderDetailsCards(); }); } }, 'Jetzt übertragen'));
+      }
+      var detOff = h('details', { class: 'tc-fold', id: 'flow-fold-offline', open: foldOpen.offline }, [
+        h('summary', { class: 'tc-fold-sum', onclick: function () { foldOpen.offline = !foldOpen.offline; } }, sumText),
+        h('div', { class: 'tc-fold-body' }, offBody)
+      ]);
+      box.appendChild(detOff);
+
+      // Detail-Karte 2: Tages-Vorschau & Kontext (collapsible)
+      var b = boot();
+      var sess = b && b.session;
+      var exs = sess && Array.isArray(sess.exercises) ? sess.exercises : [];
+      var eff = effectiveAnswers();
+      var prevSum = 'Tages-Vorschau & Kontext · ' + (exs.length ? (String(sess.sessionType || sess.unitType || 'Einheit') + ' (' + exs.length + ' Übungen)') : 'Kein Plan zwischengespeichert');
+      var prevBody = [];
+      if (eff.hint) prevBody.push(h('p', { class: 'hint' }, eff.hint));
+      if (exs.length) {
+        prevBody.push(h('p', { class: 'hint' }, 'Gespeicherter Plan: ' + String(sess.sessionType || sess.unitType || 'Einheit') + (sess.gymId ? ' · ' + gymLabel(String(sess.gymId)) : '') + (sess.timeBudgetMin ? ' · ' + Math.round(Number(sess.timeBudgetMin)) + ' Min' : '')));
+        var ol = h('ol', { class: 'fold-list' }, exs.map(function (/** @type {any} */ ex) {
+          var nm = ex && ex.name ? String(ex.name) : (ex && Array.isArray(ex.parts) ? ex.parts.map(function (/** @type {any} */ pt) { return pt && pt.name ? String(pt.name) : ''; }).filter(Boolean).join(' + ') : 'Übung');
+          var cnt = ex && Array.isArray(ex.sets) ? ex.sets.length : (ex && ex.rounds ? Number(ex.rounds) : 0);
+          return h('li', null, nm + (cnt ? ' (' + cnt + (ex && Array.isArray(ex.parts) ? ' Runden' : ' Sätze') + ')' : ''));
+        }));
+        prevBody.push(ol);
+      } else {
+        prevBody.push(h('p', { class: 'hint' }, 'Noch kein Tagesplan zwischengespeichert – im Training kannst du Übungen jederzeit frei hinzufügen.'));
+      }
+      var detPrev = h('details', { class: 'tc-fold', id: 'flow-fold-preview', open: foldOpen.preview }, [
+        h('summary', { class: 'tc-fold-sum', onclick: function () { foldOpen.preview = !foldOpen.preview; } }, prevSum),
+        h('div', { class: 'tc-fold-body' }, prevBody)
+      ]);
+      box.appendChild(detPrev);
+    }
     function apply() {
       if (!doc) return;
       TABS.forEach(function (t) { showId('tab-' + t[0], t[0] === tab); });
@@ -333,7 +500,7 @@ var TcFlow = (function () {
       showId('safety-root', stage === 'before'); showId('runner-root', stage !== 'before'); showId('flow-rail', !running && !paused);
       var back = $('flow-back'); if (back) back.hidden = stage !== 'plan';
       if (doc.body && doc.body.classList) doc.body.classList.toggle('running', running);
-      railHtml(); nudge();
+      railHtml(); nudge(); renderQuickStart(); renderDetailsCards();
       var sc = $('screens-root'); var slot = $('slot-' + tab);
       if (sc && slot && sc.parentNode !== slot) slot.appendChild(sc);
       var s = ctx.screens && ctx.screens(); if (s && s.showTab && tab !== 'heute') s.showTab(tab);
@@ -609,13 +776,15 @@ var TcFlow = (function () {
     }
     /** A fresher bootstrap arrived: gym options and the plan inputs may have changed. */
     function onBootstrap() { preload(); refreshSafety(); }
+    function onOfflineChange() { renderQuickStart(); renderDetailsCards(); }
+    function onQueueChange() { renderDetailsCards(); }
 
     loadOutlook();
-    return { hooks: hooks, start: start, setMenu: setMenu, isMenuOpen: function () { return menuOpen; }, gate: gate, missing: missing, answers: function () { return Object.assign({}, answers()); }, go: go, onBootstrap: onBootstrap, setGym: setGym, setBud: setBud, getStage: function () { return stage; }, getTab: function () { return tab; },
+    return { hooks: hooks, start: start, setMenu: setMenu, isMenuOpen: function () { return menuOpen; }, gate: gate, missing: missing, answers: function () { return Object.assign({}, answers()); }, go: go, onBootstrap: onBootstrap, onOfflineChange: onOfflineChange, onQueueChange: onQueueChange, setGym: setGym, setBud: setBud, getStage: function () { return stage; }, getTab: function () { return tab; },
       __test: {} };
   }
 
-  return { init: init, createBusyTracker: createBusyTracker, LAYOUT: LAYOUT, TABS: TABS, logic: { gymLabel: gymLabel, gymOptions: gymOptions, dayCap: dayCap, budgetOptions: budgetOptions, missingOf: missingOf, applyOutlookDefaults: applyOutlookDefaults,
+  return { init: init, createBusyTracker: createBusyTracker, LAYOUT: LAYOUT, TABS: TABS, logic: { gymLabel: gymLabel, gymOptions: gymOptions, dayCap: dayCap, budgetOptions: budgetOptions, missingOf: missingOf, applyOutlookDefaults: applyOutlookDefaults, quickStartPlan: quickStartPlan,
     nlContext: nlContext, NL_NO_PROPOSAL_NOTE: NL_NO_PROPOSAL_NOTE,
     // the envelope mapping / chip labels / opId shape are the runner's, so the flow entry and the runner sheet behave identically
     nlHandleEnv: function (/** @type {any} */ env) { return runnerMod().logic.nlHandleEnv(env); },

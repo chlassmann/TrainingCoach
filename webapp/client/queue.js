@@ -65,6 +65,7 @@ var TcQueue = (function () {
     var minSchemaV = o.minSchemaV || 1;
     var knownRulesHash = o.rulesHash || '';
     var lastBuildMismatch = '';
+    var isOfflineFn = typeof o.isOffline === 'function' ? o.isOffline : function () { return false; };
     /** @type {Op[]} */
     var ops = [];
     /** @type {RejectedEntry[]} */
@@ -207,6 +208,7 @@ var TcQueue = (function () {
     async function run(transport) {
       var sentTotal = 0;
       while (ops.length > 0) {
+        if (isOfflineFn()) return /** @type {any} */ ({ status: 'retry', sent: sentTotal, remaining: ops.length, offline: true });
         var batch = ops.slice(0, batchSize);
         var env;
         try { env = await transport(batch.slice()); } catch (err) {
@@ -305,7 +307,7 @@ var TcQueue = (function () {
       /** @param {FlushResult|null} r */
       function scheduleRetry(r) {
         clearRetry();
-        if (stopped || !r || r.status !== 'retry' || r.remaining <= 0) return;
+        if (stopped || !r || r.status !== 'retry' || r.remaining <= 0 || /** @type {any} */ (r).offline) return;
         retryHandle = t.setTimeout(function () { retryHandle = null; runNow().catch(function () {}); }, r.delayMs || 2000);
       }
       function runNow() {
@@ -320,6 +322,12 @@ var TcQueue = (function () {
       /** @param {boolean=} immediate @returns {Promise<FlushResult|null>} */
       function kick(immediate) {
         if (stopped) return Promise.resolve(null);
+        if (isOfflineFn()) {
+          clearRetry(); clearBatchTimer(); batchStartedAt = 0;
+          var offRes = /** @type {any} */ ({ status: 'retry', sent: 0, remaining: ops.length, offline: true });
+          settleBatch(null, offRes);
+          return Promise.resolve(offRes);
+        }
         if (immediate === true || hasImmediateOps()) return runNow();
         if (!ops.length && !batchPromise) return flush(transport);
         if (!batchPromise) {

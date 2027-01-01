@@ -166,7 +166,7 @@ test('more changed tables than one query returns -> full hydrate instead of skip
   assert.deepEqual(s.calls.loadMeta, []);
 });
 
-test('a full hydrate every 30 min catches what the change check cannot see', async () => {
+test('a safety full hydrate catches what the change check cannot see', async () => {
   const s = setup();
   await s.cache.get('u', 'tok', 'e');
   s.advance(SAFETY_HYDRATE_MS);

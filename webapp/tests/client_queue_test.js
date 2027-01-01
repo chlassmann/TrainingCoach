@@ -332,6 +332,33 @@ const mk = (/** @type {any} */ opts) => TcQueue.create(Object.assign({ storage: 
     assert.strictEqual(banners[1].handled, false);
   });
 
+  await test('offline mode: flush and auto-flush pause cleanly without calling transport or raising failures, then flush once back online', async () => {
+    let offline = true;
+    let errors = 0;
+    const s = server();
+    const q = mk({ isOffline: () => offline, onError: () => errors++ });
+    q.enqueue('readiness', { code: 'B2' });
+    q.enqueue('set_log', { n: 1 });
+    const rOff = await q.flush(s.fn);
+    assert.strictEqual(rOff.status, 'retry');
+    assert.strictEqual(/** @type {any} */ (rOff).offline, true);
+    assert.strictEqual(s.calls.length, 0, 'transport must not be called while offline');
+    assert.strictEqual(q.failures(), 0, 'offline pause must not count as a failure');
+    assert.strictEqual(errors, 0, 'offline pause must not fire onError');
+    assert.strictEqual(q.pending(), 2, 'ops stay queued in storage');
+    let timers = 0;
+    const auto = q.startAutoFlush(s.fn, { setTimeout: () => { timers++; return timers; }, clearTimeout: () => {} });
+    const kOff = await auto.kick(true);
+    assert.strictEqual(/** @type {any} */ (kOff).offline, true);
+    assert.strictEqual(timers, 0, 'no retry timer scheduled while offline');
+    offline = false;
+    const kOn = await auto.kick(true);
+    assert.strictEqual(kOn && kOn.status, 'ok');
+    assert.strictEqual(s.calls.length, 1);
+    assert.strictEqual(q.pending(), 0);
+    auto.stop();
+  });
+
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
   console.log('all client queue tests passed');
 })();

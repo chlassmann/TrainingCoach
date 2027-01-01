@@ -13,7 +13,7 @@
 /**
  * @typedef {{Date:string, Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string, Note:string, range:boolean, from:string, to:string}} Sheet
  * @typedef {Record<string, {Training?:string, Gym_ID?:string, Time_Budget_Min?:any, Session_Type_Override?:string, Note?:string}>} Pend
- * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, gymsLoading?:boolean, saving:boolean, offerReplan:boolean, confirmDeload?:boolean, replanning?:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>, patterns:any[], deloadWeeks:Record<string, boolean>, deloadBusy:Record<string, boolean>}} St
+ * @typedef {{days:any[], baseRev:number, today:string, enabled:boolean, loading:boolean, err:string, msg:string, sheet:Sheet|null, gyms:any[]|null, gymsLoading?:boolean, saving:boolean, offerReplan:boolean, confirmDeload?:boolean, replanning?:boolean, replanOpId:string, pend:Pend, bulk:boolean, sel:Record<string, boolean>, patterns:any[], deloadWeeks:Record<string, boolean>, deloadBusy:Record<string, boolean>, copyBusy?:Record<string, boolean>, histByDate?:Record<string, any>}} St
  */
 var TcOutlook = (function () {
   'use strict';
@@ -31,6 +31,11 @@ var TcOutlook = (function () {
   function weekOf(iso) {
     var R = /** @type {any} */ (globalThis).Rules || require('../rules/volumeWeek.js');
     return R.weekOf(iso);
+  }
+
+  /** Shift an ISO date string by `delta` days. @param {string} iso @param {number} delta @returns {string} */
+  function addDays(iso, delta) {
+    return new Date(Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z') + delta * MS_PER_DAY).toISOString().slice(0, 10);
   }
 
   /** @param {string} iso @returns {string} e.g. "Di 24. Nov" */
@@ -57,11 +62,38 @@ var TcOutlook = (function () {
   }
 
   /**
-   * Build the api_saveOutlook payload for one edited day (or a range when rangeMode). Pure.
-   * @param {{Date:string, Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string, Note:string}} edit
-   * @param {{range:boolean, from:string, to:string}} range @returns {{ok:true, days:any[]}|{ok:false, msg:string}}
+   * Build the patch map for copying the previous week's plan (d - 7 days) onto `targetRows` (only days >= todayIso).
+   * Copies Training, Gym_ID, Time_Budget_Min and Session_Type_Override; one-off Notes are intentionally left untouched.
+   * Pure helper (exported for tests).
+   * @param {any[]} targetRows
+   * @param {Record<string, any>} sourceByDate
+   * @param {string} todayIso
+   * @returns {{patches:Record<string, {Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string}>, hasSource:boolean}}
    */
+  function copyPrevWeekPlan(targetRows, sourceByDate, todayIso) {
+    /** @type {Record<string, {Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string}>} */
+    var patches = {};
+    var hasSource = false;
+    (targetRows || []).forEach(function (r) {
+      var iso = String((r && r.Date) || '').slice(0, 10);
+      if (!iso || (todayIso && iso < todayIso)) return;
+      var prevIso = addDays(iso, -7);
+      var src = sourceByDate && sourceByDate[prevIso];
+      if (!src) return;
+      var tr = String(src.Training || 'auto').toLowerCase();
+      if (tr !== 'yes' && tr !== 'no' && tr !== 'auto') tr = 'auto';
+      var gym = String(src.Gym_ID == null ? '' : src.Gym_ID);
+      var mins = src.Time_Budget_Min === '' || src.Time_Budget_Min == null ? '' : Number(src.Time_Budget_Min);
+      if (mins !== '' && !isFinite(mins)) mins = '';
+      var ov = String(src.Session_Type_Override == null ? '' : src.Session_Type_Override);
+      if (tr !== 'auto' || gym !== '' || mins !== '' || ov !== '') hasSource = true;
+      patches[iso] = { Training: tr, Gym_ID: gym, Time_Budget_Min: mins, Session_Type_Override: ov };
+    });
+    return { patches: patches, hasSource: hasSource };
+  }
+
   /**
+   * Build the api_saveOutlook payload for one edited day (or a range when rangeMode). Pure.
    * @param {{Date:string, Training:string, Gym_ID:string, Time_Budget_Min:any, Session_Type_Override:string, Note:string}} edit
    * @param {{range:boolean, from:string, to:string}} range
    * @returns {{ok:true, days:any[]}|{ok:false, msg:string}}
@@ -107,11 +139,12 @@ var TcOutlook = (function () {
   }
 
   var BTN = 'min-height:var(--tc-btn-min);padding:var(--tc-btn-pad);margin:1pt;border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:var(--tc-font-md);';
+  var BTN_SM = 'min-height:var(--tc-btn-sm);padding:4px 8px;margin:1pt;border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--card);color:var(--ink);font-size:var(--tc-font-sm);';
   var BTN_ON = 'min-height:var(--tc-btn-min);padding:var(--tc-btn-pad);margin:1pt;border:1px solid var(--ink);border-radius:var(--tc-radius);background:var(--ink);color:var(--bg);font-size:var(--tc-font-md);';
   var SEL = 'min-height:var(--tc-btn-sm);padding:2px 6px;margin:1pt;border:1px solid var(--ln);border-radius:var(--tc-radius);background:var(--field-bg);color:var(--ink);font-size:var(--tc-font-sm);min-width:0;';
 
   // ---- module state (survives re-render: draft pitfall) ----
-  /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, gymsLoading: false, saving: false, offerReplan: false, replanOpId: '', pend: {}, bulk: false, sel: {}, patterns: [], deloadWeeks: {}, deloadBusy: {} };
+  /** @type {St} */ var st = { days: [], baseRev: 0, today: '', enabled: true, loading: false, err: '', msg: '', sheet: null, gyms: null, gymsLoading: false, saving: false, offerReplan: false, replanOpId: '', pend: {}, bulk: false, sel: {}, patterns: [], deloadWeeks: {}, deloadBusy: {}, copyBusy: {}, histByDate: {} };
 
   /** The list always shows the whole range (spec E-10: 21 days, grouped Fr-Do). api_getOutlook returns only STORED rows, so
    *  the grid is generated from today and the stored rows overlay their date — without this an empty OutlookDays tab shows
@@ -220,6 +253,86 @@ var TcOutlook = (function () {
     }).catch(function () { st.gymsLoading = false; });
   }
 
+  /**
+   * Copy the previous Fr-Do week (d - 7 days) onto target week `weekStart`, staging all changes in `st.pend`.
+   * Uses already-loaded grid rows (including staged edits) whenever available (0 extra reads for later weeks) and
+   * lazily fetches missing past dates once via `api_getOutlook` (cached in `st.histByDate`).
+   * @param {any} ctx @param {string} weekStart @param {() => void} rerender
+   */
+  function copyPrevWeek(ctx, weekStart, rerender) {
+    var ws = String(weekStart || '').slice(0, 10);
+    if (!ws || !st.today) return;
+    if (!st.copyBusy) st.copyBusy = {};
+    if (st.copyBusy[ws]) return;
+    var grid = expandRange(st.today, st.days).map(function (d) { return effDay(d, st.pend[String(d.Date).slice(0, 10)]); });
+    var targetWeek = groupByWeek(grid).filter(function (w) { return w.weekStart === ws; })[0];
+    if (!targetWeek || !targetWeek.rows.length) return;
+    /** @type {Record<string, any>} */ var srcMap = {};
+    var hist = st.histByDate || {};
+    Object.keys(hist).forEach(function (k) { srcMap[k] = hist[k]; });
+    grid.forEach(function (d) { srcMap[String(d.Date).slice(0, 10)] = d; });
+    /** @type {string[]} */ var missingPast = [];
+    targetWeek.rows.forEach(function (r) {
+      var iso = String(r.Date).slice(0, 10);
+      if (st.today && iso < st.today) return;
+      var prevIso = addDays(iso, -7);
+      if (!Object.prototype.hasOwnProperty.call(srcMap, prevIso)) missingPast.push(prevIso);
+    });
+    var applyFrom = function (/** @type {Record<string, any>} */ map) {
+      var res = copyPrevWeekPlan(targetWeek.rows, map, st.today);
+      if (!res.hasSource) {
+        st.err = '';
+        st.msg = 'Für die Vorwoche sind keine Einträge vorhanden.';
+        rerender();
+        return;
+      }
+      var changed = 0;
+      Object.keys(res.patches).sort().forEach(function (iso) {
+        var cur = effDay(byDateMap()[iso] || { Date: iso, Training: 'auto', Gym_ID: '', Time_Budget_Min: '', Session_Type_Override: '', Note: '' }, st.pend[iso]);
+        var pa = res.patches[iso];
+        if (String(cur.Training || 'auto') !== String(pa.Training) || String(cur.Gym_ID || '') !== String(pa.Gym_ID) || String(cur.Time_Budget_Min == null ? '' : cur.Time_Budget_Min) !== String(pa.Time_Budget_Min) || String(cur.Session_Type_Override || '') !== String(pa.Session_Type_Override)) {
+          stage(iso, pa);
+          changed++;
+        }
+      });
+      st.err = '';
+      st.msg = changed > 0
+        ? 'Vorwoche für ' + changed + ' Tag' + (changed === 1 ? '' : 'e') + ' übernommen — mit „Übertragen“ speichern.'
+        : 'Vorwoche entspricht bereits dieser Woche.';
+      rerender();
+    };
+    if (!missingPast.length) { applyFrom(srcMap); return; }
+    if (!ctx || typeof ctx.call !== 'function') { st.err = 'Vorwoche konnte nicht geladen werden.'; rerender(); return; }
+    missingPast.sort();
+    var from = missingPast[0], to = missingPast[missingPast.length - 1];
+    st.copyBusy[ws] = true;
+    rerender();
+    Promise.resolve(ctx.call('api_getOutlook', from, to)).then(function (/** @type {any} */ env) {
+      if (st.copyBusy) delete st.copyBusy[ws];
+      if (!env || env.err || !env.data) {
+        st.err = (env && env.err && env.err.msg) || 'Vorwoche konnte nicht geladen werden.';
+        st.msg = '';
+        rerender();
+        return;
+      }
+      if (!st.histByDate) st.histByDate = {};
+      var storedPrev = env.data.days || [];
+      /** @type {Record<string, any>} */ var fetchedByDate = {};
+      storedPrev.forEach(function (/** @type {any} */ d) { if (d && d.Date) fetchedByDate[String(d.Date).slice(0, 10)] = d; });
+      missingPast.forEach(function (iso) {
+        var row = fetchedByDate[iso] || { Date: iso, Training: 'auto', Gym_ID: '', Time_Budget_Min: '', Session_Type_Override: '' };
+        st.histByDate[iso] = row;
+        srcMap[iso] = row;
+      });
+      applyFrom(srcMap);
+    }).catch(function () {
+      if (st.copyBusy) delete st.copyBusy[ws];
+      st.err = 'Vorwoche konnte nicht geladen werden.';
+      st.msg = '';
+      rerender();
+    });
+  }
+
   var DOW_NAMES = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
   /** D218: German hint per flagged weekday + the next such day (after today). @param {any[]|undefined} patterns server weekdayPatterns @param {string} todayIso @returns {{text:string, name:string, nextIso:string}[]} */
   function patternHints(patterns, todayIso) {
@@ -264,14 +377,24 @@ var TcOutlook = (function () {
       var ws = w.weekStart;
       var checked = !!(st.deloadWeeks && st.deloadWeeks[ws]);
       var busy = !!(st.deloadBusy && st.deloadBusy[ws]);
+      var copyBusy = !!(st.copyBusy && st.copyBusy[ws]);
+      var plannedCount = w.rows.filter(function (r) { return String(r.Training || 'auto').toLowerCase() === 'yes'; }).length;
       kids.push(h('div', { style: 'margin:10px 0 4px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;' }, [
-        h('span', { style: 'font-weight:700;color:var(--mu);' }, 'Woche ab ' + fmtDay(ws)),
-        h('label', { style: 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:var(--tc-font-sm);color:var(--ink);' }, [
-          h('input', { type: 'checkbox', style: 'width:var(--tc-check);height:var(--tc-check);margin:0;', 'aria-label': 'Deload starten Woche ab ' + fmtDay(ws), checked: checked ? '' : null, disabled: busy ? true : null, onchange: function (/** @type {any} */ e) {
-            if (e && e.target && e.target.checked) startDeload(ctx, rerender, ws);
-            else { if (st.deloadWeeks) delete st.deloadWeeks[ws]; rerender(); }
-          } }),
-          'Deload starten'
+        h('span', { style: 'font-weight:700;color:var(--mu);' }, 'Woche ab ' + fmtDay(ws) + (plannedCount > 0 ? ' · ' + plannedCount + '× Training' : '')),
+        h('span', { style: 'display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;' }, [
+          h('button', {
+            type: 'button', style: BTN_SM, disabled: (!st.enabled || copyBusy) ? true : null,
+            'aria-label': 'Vorwoche übernehmen für Woche ab ' + fmtDay(ws),
+            title: 'Übernimmt Training, Gym und Zeitbudget der Vorwoche (Wochentag für Wochentag)',
+            onclick: function () { copyPrevWeek(ctx, ws, rerender); }
+          }, copyBusy ? 'Übernehme …' : 'Vorwoche übernehmen'),
+          h('label', { style: 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:var(--tc-font-sm);color:var(--ink);' }, [
+            h('input', { type: 'checkbox', style: 'width:var(--tc-check);height:var(--tc-check);margin:0;', 'aria-label': 'Deload starten Woche ab ' + fmtDay(ws), checked: checked ? '' : null, disabled: busy ? true : null, onchange: function (/** @type {any} */ e) {
+              if (e && e.target && e.target.checked) startDeload(ctx, rerender, ws);
+              else { if (st.deloadWeeks) delete st.deloadWeeks[ws]; rerender(); }
+            } }),
+            'Deload starten'
+          ])
         ])
       ]));
       w.rows.forEach(function (d) { kids.push(rowEl(ctx, d, rerender)); });
@@ -282,24 +405,64 @@ var TcOutlook = (function () {
     kids.forEach(function (k) { if (k) root.appendChild(k); });
   }
 
-  /** Bulk action bar (only in bulk mode): select all, count, one Ja/Nein/Auto action for all selected days. @param {() => void} rerender */
+  /** Bulk action bar (only in bulk mode): quick select (Alle / Mo–Fr / Sa–So), Training Ja/Nein/Auto, and bulk Zeitbudget + Gym. @param {() => void} rerender */
   function bulkBarEl(rerender) {
     var selectable = expandRange(st.today, st.days).map(function (d) { return String(d.Date).slice(0, 10); }).filter(function (iso) { return !st.today || iso >= st.today; });
     var selCount = selectable.filter(function (iso) { return st.sel[iso]; }).length;
+    var selectFilter = function (/** @type {(dow:number)=>boolean} */ pred) {
+      st.sel = {};
+      selectable.forEach(function (iso) {
+        var dow = new Date(Date.parse(iso + 'T00:00:00Z')).getUTCDay();
+        if (pred(dow)) st.sel[iso] = true;
+      });
+      rerender();
+    };
     var applyBtns = ['yes', 'no', 'auto'].map(function (v) {
       return h('button', { type: 'button', disabled: selCount ? null : true, 'aria-label': 'Training für die Auswahl: ' + (v === 'yes' ? 'Ja' : v === 'no' ? 'Nein' : 'Auto'), style: BTN, onclick: function () {
         selectable.forEach(function (iso) { if (st.sel[iso]) stage(iso, { Training: v }); });
         st.sel = {}; rerender();
       } }, v === 'yes' ? 'Ja' : v === 'no' ? 'Nein' : 'Auto');
     });
+    var bulkTimeSel = h('select', {
+      disabled: selCount ? null : true, 'aria-label': 'Zeitbudget für die Auswahl',
+      style: SEL,
+      onchange: function (/** @type {any} */ e) {
+        var v = String(e && e.target ? e.target.value : '');
+        if (!v) return;
+        var val = v === '__clear__' ? '' : Number(v);
+        selectable.forEach(function (iso) { if (st.sel[iso]) stage(iso, { Time_Budget_Min: val }); });
+        if (e && e.target) e.target.value = '';
+        rerender();
+      }
+    }, [h('option', { value: '' }, 'Zeit setzen …')].concat([30, 45, 60, 75, 90].map(function (m) {
+      return h('option', { value: String(m) }, m + ' Min');
+    })).concat([h('option', { value: '__clear__' }, 'Zeit leeren')]));
+    var gymList = (st.gyms || []).map(function (g) { return { id: String(g.gymId), label: String(g.name || String(g.gymId).replace(/^GYM_/, '')) }; });
+    var bulkGymSel = h('select', {
+      disabled: selCount ? null : true, 'aria-label': 'Gym für die Auswahl',
+      style: SEL,
+      onchange: function (/** @type {any} */ e) {
+        var v = String(e && e.target ? e.target.value : '');
+        if (!v) return;
+        var val = v === '__clear__' ? '' : v;
+        selectable.forEach(function (iso) { if (st.sel[iso]) stage(iso, { Gym_ID: val }); });
+        if (e && e.target) e.target.value = '';
+        rerender();
+      }
+    }, [h('option', { value: '' }, 'Gym setzen …')].concat(gymList.map(function (g) {
+      return h('option', { value: g.id }, g.label);
+    })).concat([h('option', { value: '__clear__' }, 'Gym leeren')]));
     return h('div', { style: 'display:flex;gap:var(--tc-gap);align-items:center;flex-wrap:wrap;margin:var(--tc-gap) 0;padding:var(--tc-card-pad);border:1px dashed var(--ln);border-radius:var(--tc-radius);' }, [
       h('label', { style: 'display:inline-flex;align-items:center;gap:6px;' }, [h('input', { type: 'checkbox', style: 'width:var(--tc-check);height:var(--tc-check);', checked: selCount === selectable.length && selectable.length > 0 ? '' : null, onchange: function (/** @type {any} */ e) {
         st.sel = {};
         if (e.target.checked) selectable.forEach(function (iso) { st.sel[iso] = true; });
         rerender();
       } }), ' Alle']),
+      h('button', { type: 'button', style: BTN_SM, 'aria-label': 'Werktage Mo–Fr auswählen', onclick: function () { selectFilter(function (d) { return d >= 1 && d <= 5; }); } }, 'Mo–Fr'),
+      h('button', { type: 'button', style: BTN_SM, 'aria-label': 'Wochenende Sa–So auswählen', onclick: function () { selectFilter(function (d) { return d === 0 || d === 6; }); } }, 'Sa–So'),
       h('span', { style: 'color:var(--mu);' }, selCount + ' gewählt — Training setzen:'),
-      applyBtns[0], applyBtns[1], applyBtns[2]
+      applyBtns[0], applyBtns[1], applyBtns[2],
+      bulkTimeSel, bulkGymSel
     ]);
   }
 
@@ -320,11 +483,11 @@ var TcOutlook = (function () {
     var past = !!(st.today && date < st.today);
     var changed = !!st.pend[date];
     var gym = String(d.Gym_ID || '');
-    var gymValid = /^[A-Za-z0-9_.:-]+$/.test(gym) && (!st.gyms || st.gyms.some(function (g) { return String(g.gymId) === gym; }));
+    var gymValid = /^GYM_[A-Za-z0-9_.:-]+$/.test(gym) && (!st.gyms || st.gyms.some(function (g) { return String(g.gymId) === gym; }));
     var curMin = d.Time_Budget_Min === '' || d.Time_Budget_Min == null ? '' : Number(d.Time_Budget_Min);
     var curTrain = String(d.Training || 'auto').toLowerCase();
     if (curTrain !== 'yes' && curTrain !== 'no' && curTrain !== 'auto') curTrain = 'auto';
-    var incomplete = curTrain === 'yes' && (!gymValid || !(Number(d.Time_Budget_Min) >= MIN_MINUTES && Number(d.Time_Budget_Min) <= MAX_MINUTES));
+    var usesDefault = curTrain === 'yes' && (!gymValid || !(Number(d.Time_Budget_Min) >= MIN_MINUTES && Number(d.Time_Budget_Min) <= MAX_MINUTES));
 
     var metaParts = [String(d.Note || '') ? 'Notiz' : '', changed ? 'geändert' : ''].filter(Boolean);
     var dayTile = h('button', {
@@ -347,7 +510,7 @@ var TcOutlook = (function () {
         stage(date, { Time_Budget_Min: v === '' ? '' : Number(v) });
         rerender();
       }
-    }, [h('option', { value: '', selected: curMin === '' ? '' : null }, 'Zeit …')].concat(timeVals.map(function (m) {
+    }, [h('option', { value: '', selected: curMin === '' ? '' : null }, 'Standard')].concat(timeVals.map(function (m) {
       return h('option', { value: String(m), selected: curMin === m ? '' : null }, m + ' Min');
     })));
 
@@ -361,7 +524,7 @@ var TcOutlook = (function () {
         stage(date, { Gym_ID: String(e && e.target ? e.target.value : '') });
         rerender();
       }
-    }, [h('option', { value: '', selected: gym === '' ? '' : null }, 'Gym …')].concat(gymList.map(function (g) {
+    }, [h('option', { value: '', selected: gym === '' ? '' : null }, 'Standard')].concat(gymList.map(function (g) {
       return h('option', { value: g.id, selected: gym === g.id ? '' : null }, g.label);
     })));
 
@@ -385,7 +548,7 @@ var TcOutlook = (function () {
         gymSel,
         trainSel
       ]),
-      incomplete ? h('div', { style: 'color:var(--amber);font-weight:700;font-size:var(--tc-font-xs);margin-top:2px;' }, 'Unvollständig: Gym und Zeitbudget angeben') : null
+      usesDefault ? h('div', { style: 'color:var(--mu);font-size:var(--tc-font-xs);margin-top:2px;' }, 'Standard wird verwendet (letztes Gym / Zeitbudget)') : null
     ]);
   }
 
@@ -495,7 +658,7 @@ var TcOutlook = (function () {
 
   /** @param {any} ctx @param {boolean=} keepMsg @param {(() => void)=} rerender paints the answer (the caller paints 'Laden …' synchronously) */
   function load(ctx, keepMsg, rerender) {
-    st.loading = true; st.patterns = []; if (!keepMsg) { st.err = ''; st.msg = ''; }
+    st.loading = true; st.patterns = []; if (!keepMsg) { st.err = ''; st.msg = ''; st.histByDate = {}; }
     var from = st.today, to = new Date(Date.parse(st.today + 'T00:00:00Z') + (LIST_DAYS - 1) * MS_PER_DAY).toISOString().slice(0, 10);
     ctx.call('api_getOutlook', from, to).then(function (/** @type {any} */ env) {
       st.loading = false;
@@ -568,8 +731,8 @@ var TcOutlook = (function () {
   }
 
   return {
-    renderInto: renderInto, load: load, save: save, transfer: transfer, offerReplan: offerReplan, startDeload: startDeload, startReplan: startReplan, todayRow: todayRow,
-    __test: { weekOf: weekOf, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, effDay: effDay, pendDays: pendDays, patternHints: patternHints, stage: stage, todayRow: todayRow, _st: st }
+    renderInto: renderInto, load: load, save: save, transfer: transfer, offerReplan: offerReplan, startDeload: startDeload, startReplan: startReplan, copyPrevWeek: copyPrevWeek, todayRow: todayRow,
+    __test: { weekOf: weekOf, addDays: addDays, fmtDay: fmtDay, capOf: capOf, groupByWeek: groupByWeek, copyPrevWeekPlan: copyPrevWeekPlan, expandRange: expandRange, buildSavePayload: buildSavePayload, newOpId: newOpId, effDay: effDay, pendDays: pendDays, patternHints: patternHints, stage: stage, todayRow: todayRow, _st: st }
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcOutlook;

@@ -2497,6 +2497,75 @@ test('review followup: resume() preserves valid open and closed sessions without
   assert.strictEqual(gClosed.store.get('tc.runner.v1'), closedRaw, 'valid closed session is not overwritten');
 });
 
+test('in-runner device picker: devOptionsFor splits gym-linked vs catalog, setPartDevice overrides display & set_log equipmentId (incl. clear)', () => {
+  const b = /** @type {any} */ (devBoot('own'));
+  b.deviceCtx.catalog.push(
+    { equipmentId: 'EQ_techno_chest', manufacturer: 'Technogym', model: 'Selection Chest Press', primaryMuscles: 'Brust', musclesVerified: true },
+    { equipmentId: 'EQ_gym80_3010', manufacturer: 'gym80', model: '3010 Brustpresse', primaryMuscles: 'Brust', musclesVerified: true }
+  );
+  b.deviceCtx.manufacturers = ['gym80', 'Technogym'];
+  const opts = L.devOptionsFor(b, 'gym100', '', '');
+  assert.deepStrictEqual(opts.atGym.map((/** @type {any} */ d) => d.equipmentId), ['EQ_gym80_3001'], 'linked device appears in In diesem Gym');
+  assert.deepStrictEqual(opts.other.map((/** @type {any} */ d) => d.equipmentId), ['EQ_gym80_3010', 'EQ_techno_chest'], 'unlinked devices appear in Weitere Geräte');
+  const filt = L.devOptionsFor(b, 'gym100', 'chest', 'Technogym');
+  assert.strictEqual(filt.atGym.length, 0);
+  assert.deepStrictEqual(filt.other.map((/** @type {any} */ d) => d.equipmentId), ['EQ_techno_chest']);
+
+  const m = fresh(b);
+  m.st.cur = 2; // INCL (default EQ_gym80_3001)
+  const cardDefault = L.renderHtml(m.st, { now: m.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {} }, m.deps);
+  assert.ok(cardDefault.includes('data-act="devopen"') && cardDefault.includes('Ändern'), 'card offers quick device switch button');
+  const sheet = L.renderHtml(m.st, { now: m.deps.now(), ui: { sheet: 'devpick', dev: { i: 2, part: 0, q: '', man: '', linkGym: true } }, pending: {}, rejected: {} }, m.deps);
+  assert.ok(sheet.includes('Gerät wählen') && sheet.includes('In diesem Gym (1)') && sheet.includes('Weitere Geräte im Katalog (2)') && sheet.includes('Kein bestimmtes Gerät'));
+
+  // switch to Technogym Chest Press -> card & set_log reflect override
+  assert.strictEqual(L.setPartDevice(m.st, 2, 0, 'EQ_techno_chest'), true);
+  assert.strictEqual(L.deviceNameFor(b, 'INCL', m.st.exercises[2].parts[0].equipmentId), 'Technogym Selection · Selection Chest Press');
+  cell(m.st, 2).weightRaw = '45'; tapRir(m.st, 2, 1); assert.ok(L.confirmRow(m.st, 2, m.deps).ok);
+  assert.strictEqual(m.ops[m.ops.length - 1].payload.equipmentId, 'EQ_techno_chest');
+  validateAll(m.ops);
+
+  // explicitly clear device -> empty equipmentId on set_log and "Gerät wählen" button on card
+  assert.strictEqual(L.setPartDevice(m.st, 2, 0, ''), true);
+  const cardCleared = L.renderHtml(m.st, { now: m.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {} }, m.deps);
+  assert.ok(cardCleared.includes('Gerät wählen') && !cardCleared.includes('Technogym Selection'));
+  cell(m.st, 2).weightRaw = '45'; tapRir(m.st, 2, 1); assert.ok(L.confirmRow(m.st, 2, m.deps).ok);
+  assert.strictEqual(m.ops[m.ops.length - 1].payload.equipmentId, '');
+  validateAll(m.ops);
+});
+
+test('offline startPlanGate + quickStart: starts matching cached plan or ad-hoc local session offline/on disconnect, never starting a foreign-gym plan', async () => {
+  const form = { gym: 'GYM_sheraton', bud: '60', type: '' };
+  const matchBoot = { gymId: 'GYM_sheraton', sessionType: 'Push', exercises: [{ exerciseId: 'BENCH', name: 'Bankdrücken', sets: [{ weightKg: 60, reps: 8 }] }] };
+  const foreignBoot = { gymId: 'GYM_other', sessionType: 'Pull', exercises: [{ exerciseId: 'ROW', name: 'Rudern', sets: [{ weightKg: 50, reps: 10 }] }] };
+  // Offline mode with matching cached plan -> starts cached plan immediately
+  const g1 = L.startPlanGate({ form, rp: { in: form, offline: true, accepted: [], day: '2026-11-30' }, bootPlan: matchBoot, today: '2026-11-30', canPlan: true, offline: true });
+  assert.strictEqual(g1.start, true);
+  assert.strictEqual(g1.plan, matchBoot);
+  assert.strictEqual(g1.offlineFallback, true);
+  // Offline mode with foreign-gym cached plan -> starts ad-hoc local session (plan: undefined), NEVER the foreign gym plan
+  const g2 = L.startPlanGate({ form, rp: { in: form, offline: true, accepted: [], day: '2026-11-30' }, bootPlan: foreignBoot, today: '2026-11-30', canPlan: true, offline: true });
+  assert.strictEqual(g2.start, true);
+  assert.strictEqual(g2.plan, undefined, 'foreign gym plan must not be started silently offline');
+  // Disconnect error (rp.err) with explicit allowOfflineFallback -> starts matching cached plan
+  const g3 = L.startPlanGate({ form, rp: { in: form, err: 'Keine Verbindung', accepted: [], day: '2026-11-30' }, bootPlan: matchBoot, today: '2026-11-30', canPlan: true, allowOfflineFallback: true });
+  assert.strictEqual(g3.start, true);
+  assert.strictEqual(g3.plan, matchBoot);
+  // Start view renders "Offline lokal starten" on rp.err and enables "Offline starten" in offline mode
+  const m = mkDeps({ params: PARAMS, session: matchBoot });
+  const htmlErr = L.renderHtml(null, { now: 0, ui: { sheet: '', form, rp: { in: form, err: 'Keine Verbindung' } }, pending: {}, rejected: {}, canPlan: true, startInfo: { hasPlan: true, count: 1, title: 'Push' } }, m.deps);
+  assert.ok(htmlErr.includes('data-act="startoffline"') && htmlErr.includes('Offline lokal starten'));
+  const htmlOff = L.renderHtml(null, { now: 0, ui: { sheet: '', form, rp: { in: form, offline: true } }, pending: {}, rejected: {}, canPlan: true, offline: true, startInfo: { hasPlan: true, count: 1, title: 'Push' } }, m.deps);
+  assert.ok(htmlOff.includes('Offline starten') && !htmlOff.includes('data-act="start" disabled'));
+  // quickStart offline immediately starts and enqueues session_start
+  const g = glue({ boot: { params: PARAMS, session: matchBoot }, isOffline: () => true });
+  const res = await TcRunner.quickStart({ gymId: 'GYM_sheraton', timeBudgetMin: 60, readiness: 'B2' });
+  assert.strictEqual(res.started, true);
+  assert.strictEqual(res.offline, true);
+  assert.strictEqual(TcRunner.isActive(), true);
+  assert.ok(g.q.some((/** @type {any} */ o) => o.type === 'session_start'), 'session_start enqueued locally offline');
+});
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); } else console.log('\nall runner tests passed');
 });
 

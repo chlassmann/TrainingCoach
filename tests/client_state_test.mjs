@@ -37,3 +37,16 @@ test('null deletes; unknown key, bad device id and oversize are refused', () => 
   const r = applyStatePut(m, 'runner', { value: big, deviceId: A }, NOW);
   assert.equal(r.ok === false && r.status, 413);
 });
+
+test('identical same-device write and deleting an absent key are no-ops (save Firestore writes)', () => {
+  const m = new Map();
+  const delEmpty = applyStatePut(m, 'runner', { value: null, deviceId: A, baseRev: 0 }, NOW);
+  assert.ok(delEmpty.ok && delEmpty.unchanged === true);
+  const first = applyStatePut(m, 'runner', { value: { sessionId: 'S1', sets: 2 }, deviceId: A, baseRev: 0 }, NOW);
+  assert.ok(first.ok && !first.unchanged && first.entry.rev === 1);
+  const dup = applyStatePut(m, 'runner', { value: { sessionId: 'S1', sets: 2 }, deviceId: A, baseRev: 1 }, '2026-12-31T10:01:00.000Z');
+  assert.ok(dup.ok && dup.unchanged === true && dup.entry.rev === 1);
+  // Different device with force must still write & take ownership even if payload matches
+  const takeover = applyStatePut(m, 'runner', { value: { sessionId: 'S1', sets: 2 }, deviceId: B, baseRev: 0, force: true }, '2026-12-31T10:02:00.000Z');
+  assert.ok(takeover.ok && !takeover.unchanged && takeover.entry.rev === 2 && takeover.entry.deviceId === B);
+});

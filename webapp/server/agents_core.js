@@ -39,7 +39,7 @@ var AgentsCore = (function () {
   var DEADLINE_RESERVE_MS = 15000;            // kept free after the last LLM call for the proposal write and the finish step
   var MIN_CALL_MS = 30000;                    // no paid call is started with less than this left
   /** Failure codes that never get better by trying again (no job-level retry, no extra cost). */
-  var PERMANENT = ['BUDGET', 'GATE_BLOCKED', 'NOT_CONFIGURED', 'NO_ROUTE', 'UNSUPPORTED', 'BUNDLE_STALE', 'REJECTED', 'SCHEMA_FAIL', 'NOT_IMPLEMENTED', 'BAD_INPUT', 'BAD_PRICE', 'DECISION_PENDING', 'PAYLOAD_TOO_LARGE'];
+  var PERMANENT = ['BUDGET', 'GATE_BLOCKED', 'NOT_CONFIGURED', 'NO_ROUTE', 'UNSUPPORTED', 'BUNDLE_STALE', 'REJECTED', 'SCHEMA_FAIL', 'NOT_IMPLEMENTED', 'BAD_INPUT', 'BAD_PRICE', 'DECISION_PENDING', 'PAYLOAD_TOO_LARGE', 'OUTLOOK_INCOMPLETE'];
   var WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var PLAN_TYPES = ['Pull', 'Push', 'LegsA', 'Upper', 'FullBody', 'FBPush', 'FBPull', 'Lower', 'Gaps', 'Other'];
 
@@ -858,7 +858,11 @@ var AgentsCore = (function () {
     /** @type {any[]} */ var planRecs = []; // D184: evidence candidates raised by the planner run
     var input;
     var isWeekly = job.Type === 'weekly_review';
-    try { input = isDeload ? env.loadDeloadInput(params) : isWeekly ? env.loadWeeklyInput(params) : env.loadInput(params, job.Type); } catch (e) { return fail('ERROR', 'Planungsdaten konnten nicht gelesen werden: ' + String(e && /** @type {Error} */ (e).message || e).slice(0, 120)); }
+    try { input = isDeload ? env.loadDeloadInput(params) : isWeekly ? env.loadWeeklyInput(params) : env.loadInput(params, job.Type); } catch (e) {
+      var loadCode = (e && /** @type {any} */ (e).code === 'OUTLOOK_INCOMPLETE') ? 'OUTLOOK_INCOMPLETE' : 'ERROR';
+      var loadMsg = String(e && /** @type {Error} */ (e).message || e).slice(0, 120);
+      return fail(loadCode, loadCode === 'OUTLOOK_INCOMPLETE' ? loadMsg : 'Planungsdaten konnten nicht gelesen werden: ' + loadMsg);
+    }
     /** @type {any} */ var proposal;
     if (isWeekly) { // AG-04: read-only report (Kind report, D82), gate checked before the call
       if (gateBlocked(input.gate)) return fail('GATE_BLOCKED', 'Planung gesperrt: Sicherheits-Gate offen oder unbekannt.');

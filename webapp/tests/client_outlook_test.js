@@ -217,7 +217,7 @@ function fakeEl() {
     assert.ok(root2.textContent.includes('Di 1. Dez'), 'the generated grid shows unstored days too — an empty OutlookDays tab is not a dead end');
     T._st.days = [{ Date: '2026-11-30', Training: 'yes', Gym_ID: '', Time_Budget_Min: '', Session_Type_Override: 'Push' }];
     const incomplete = fakeEl(); TcOutlook.renderInto(ctx, incomplete, () => {});
-    assert.ok(incomplete.textContent.includes('Unvollständig: Gym und Zeitbudget angeben'));
+    assert.ok(incomplete.textContent.includes('Standard wird verwendet (letztes Gym / Zeitbudget)'));
     assert.ok(!incomplete.textContent.includes('Push'), 'legacy type is not displayed');
     T._st.days = [{ Date: '2026-11-30', Training: 'auto', Time_Budget_Min: '', Gym_ID: '', Note: '', Session_Type_Override: '' }];
     console.log('ok   renderInto: a finished load re-renders (regression 30.11.2026: "Laden …" never cleared)');
@@ -306,7 +306,83 @@ function fakeEl() {
     assert.strictEqual(domOps[1].payload.days.length, 21);
     assert.ok(domOps[1].payload.days.every((/** @type {any} */ d) => d.Training === 'no'));
     assert.strictEqual(T._st.bulk, false, 'bulk mode ends after transfer');
-    console.log('ok   quick-select dropdowns + toolbar order + per-week Deload + bulk mode');
+    T._st.bulk = false; T._st.sel = {}; T._st.pend = {}; T._st.histByDate = {}; T._st.copyBusy = {};
+    // pure copyPrevWeekPlan: copies Training/Gym/Time_Budget_Min/Session_Type_Override from d-7, ignores past days & notes
+    const cp = T.copyPrevWeekPlan(
+      [{ Date: '2026-12-04' }, { Date: '2026-12-05' }, { Date: '2026-11-29' }],
+      {
+        '2026-11-27': { Date: '2026-11-27', Training: 'yes', Gym_ID: 'GYM_sheraton', Time_Budget_Min: 60, Session_Type_Override: '', Note: 'einmalig' },
+        '2026-11-28': { Date: '2026-11-28', Training: 'no', Gym_ID: '', Time_Budget_Min: '', Session_Type_Override: '', Note: '' },
+        '2026-11-22': { Date: '2026-11-22', Training: 'yes', Gym_ID: 'GYM_home', Time_Budget_Min: 45 }
+      },
+      '2026-11-30'
+    );
+    assert.strictEqual(cp.hasSource, true);
+    assert.deepStrictEqual(Object.keys(cp.patches).sort(), ['2026-12-04', '2026-12-05'], 'past target date 2026-11-29 skipped');
+    assert.strictEqual(cp.patches['2026-12-04'].Gym_ID, 'GYM_sheraton');
+    assert.strictEqual(cp.patches['2026-12-04'].Time_Budget_Min, 60);
+    assert.strictEqual('Note' in cp.patches['2026-12-04'], false, 'one-off notes are not copied');
+
+    // DOM: 1-tap "Vorwoche übernehmen" on Week 3 (copies from staged Week 2 with 0 RPC calls) + Week 1 (lazy fetch once)
+    /** @type {any[]} */ const prevCalls = [];
+    const ctxPrev = {
+      isoToday: () => '2026-11-30',
+      call: (/** @type {string} */ fn, /** @type {string} */ from, /** @type {string} */ to) => {
+        prevCalls.push([fn, from, to]);
+        return Promise.resolve({
+          data: {
+            days: [
+              { Date: '2026-11-23', Training: 'yes', Gym_ID: 'GYM_home', Time_Budget_Min: 45, Session_Type_Override: '', Note: 'alt' },
+              { Date: '2026-11-25', Training: 'no', Gym_ID: '', Time_Budget_Min: '', Session_Type_Override: '', Note: '' }
+            ],
+            baseRev: 7, today: '2026-11-30', enabled: true
+          }
+        });
+      }
+    };
+    T._st.today = '2026-11-30'; T._st.days = []; T._st.pend = {}; T._st.histByDate = {}; T._st.copyBusy = {}; T._st.msg = ''; T._st.err = '';
+    T.stage('2026-12-04', { Training: 'yes', Gym_ID: 'GYM_sheraton', Time_Budget_Min: 75 }); // Week 2 (Fr 4. Dez)
+    const rootPrev = fakeEl();
+    TcOutlook.renderInto(ctxPrev, rootPrev, () => {});
+    assert.ok(rootPrev.textContent.includes('1× Training'), 'week header shows planned training count');
+    const copyW3 = byAria(rootPrev, 'Vorwoche übernehmen für Woche ab Fr 11. Dez');
+    assert.ok(copyW3, 'Vorwoche übernehmen button exists per week');
+    copyW3.listeners.click[0]();
+    assert.strictEqual(prevCalls.length, 0, 'Week 3 copies from in-grid Week 2 with 0 server calls');
+    assert.strictEqual(T._st.pend['2026-12-11'].Training, 'yes');
+    assert.strictEqual(T._st.pend['2026-12-11'].Gym_ID, 'GYM_sheraton');
+    assert.strictEqual(T._st.pend['2026-12-11'].Time_Budget_Min, 75);
+
+    const copyW1 = byAria(rootPrev, 'Vorwoche übernehmen für Woche ab Fr 27. Nov');
+    assert.ok(copyW1, 'Vorwoche übernehmen button exists for current week');
+    copyW1.listeners.click[0]();
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(prevCalls.length, 1, 'Week 1 lazily fetches missing past dates once');
+    assert.deepStrictEqual(prevCalls[0], ['api_getOutlook', '2026-11-23', '2026-11-26']);
+    assert.strictEqual(T._st.pend['2026-11-30'].Gym_ID, 'GYM_home');
+    assert.strictEqual(T._st.pend['2026-11-30'].Time_Budget_Min, 45);
+    assert.strictEqual(T._st.pend['2026-12-02'].Training, 'no');
+
+    // DOM: enhanced bulk bar — Mo–Fr quick select + bulk Zeitbudget + bulk Gym
+    T._st.pend = {}; T._st.sel = {}; T._st.bulk = true;
+    const rootBulk2 = fakeEl();
+    TcOutlook.renderInto(ctx2, rootBulk2, () => {});
+    const moFrBtn = byAria(rootBulk2, 'Werktage Mo–Fr auswählen');
+    assert.ok(moFrBtn, 'Mo–Fr quick-select button exists in bulk bar');
+    moFrBtn.listeners.click[0]();
+    assert.strictEqual(Object.keys(T._st.sel).length, 15, '21 days from Monday has 15 weekdays Mo-Fr');
+    const rootBulk3 = fakeEl();
+    TcOutlook.renderInto(ctx2, rootBulk3, () => {});
+    const bulkTime = byAria(rootBulk3, 'Zeitbudget für die Auswahl');
+    const bulkGym = byAria(rootBulk3, 'Gym für die Auswahl');
+    assert.ok(bulkTime && bulkGym, 'bulk Zeitbudget and Gym selectors exist');
+    bulkTime.listeners.change[0]({ target: { value: '60' } });
+    bulkGym.listeners.change[0]({ target: { value: 'GYM_sheraton' } });
+    assert.strictEqual(T._st.pend['2026-11-30'].Time_Budget_Min, 60);
+    assert.strictEqual(T._st.pend['2026-11-30'].Gym_ID, 'GYM_sheraton');
+    assert.strictEqual(T._st.pend['2026-12-05'], undefined, 'Saturday not selected by Mo–Fr');
+    T._st.bulk = false; T._st.sel = {}; T._st.pend = {};
+    console.log('ok   Vorwoche uebernehmen + bulk Mo-Fr/Gym/Zeitbudget');
     g.document = prevDoc;
   } catch (e) {
     failed++;

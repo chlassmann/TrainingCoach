@@ -9,16 +9,5 @@
       ]
     }
   ],
-  "fieldOverrides": [
-    {
-      "collectionGroup": "chunks",
-      "fieldPath": "rows",
-      "indexes": []
-    },
-    {
-      "collectionGroup": "tables",
-      "fieldPath": "headers",
-      "indexes": []
-    }
-  ]
+  "fieldOverrides": []
 }

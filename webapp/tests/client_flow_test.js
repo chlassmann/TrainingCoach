@@ -537,6 +537,43 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     const gymSel = findId(saf, 'flow-gym');
     assert.ok(gymSel && gymSel.children.some((/** @type {any} */ o) => o.value === 'GYM_a' && o.attrs.selected !== undefined), 'Gym select preselected from Ausblick');
   }]);
+  queue.push(['One-click Schnellstart bei normaler Bereitschaft + aufklappbare Detail-Karten (Offline-Modus & Tages-Vorschau)', async () => {
+    const qp = L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 60, noTraining: false }, lastGym: 'GYM_a', boot: BOOT, safetyState: null, today: TODAY });
+    assert.strictEqual(qp.available, true);
+    assert.strictEqual(qp.code, 'B2');
+    assert.strictEqual(qp.gym, 'GYM_a');
+    assert.strictEqual(qp.bud, 60);
+    // Sleep >= 420 min prefills A2 for quick start
+    const qpA = L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 45, noTraining: false }, lastGym: '', boot: Object.assign({}, BOOT, { bodyToday: { sleepMin: 450 } }), safetyState: null, today: TODAY });
+    assert.strictEqual(qpA.code, 'A2');
+    // Blocked or rest day hides quick start
+    assert.strictEqual(L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 60, noTraining: false }, lastGym: 'GYM_a', boot: BOOT, safetyState: { blocked: true }, today: TODAY }).available, false);
+    assert.strictEqual(L.quickStartPlan({ eff: { gym: 'GYM_a', bud: 60, noTraining: true }, lastGym: 'GYM_a', boot: BOOT, safetyState: null, today: TODAY }).available, false);
+    // Wire with normal boot + Schnellstart 1-click enters runner and enqueues readiness + session_start
+    const w = wire({ nlEnv: () => ({ ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: 'GYM_a', timeBudgetMin: 60 }), gymId: 'GYM_a', timeBudgetMin: 60, estMin: 50, warnings: [], proposals: [], weekAfter: {} } }) });
+    w.flow.start(); await tick();
+    const tabH = w.doc.getElementById('tab-heute');
+    const qsBtn = findId(tabH, 'flow-qs-btn');
+    assert.ok(qsBtn, 'Schnellstart button rendered on Heute');
+    assert.ok(textOf(qsBtn).includes('Schnellstart') && textOf(qsBtn).includes('B2'), 'Schnellstart label names code: ' + textOf(qsBtn));
+    const foldOff = findId(tabH, 'flow-fold-offline');
+    const foldPrev = findId(tabH, 'flow-fold-preview');
+    assert.ok(foldOff && foldOff.tag === 'details', 'collapsible Offline-Modus card present');
+    assert.ok(foldPrev && foldPrev.tag === 'details', 'collapsible Tages-Vorschau card present');
+    assert.ok(textOf(foldPrev).includes('Barbell Bench Press'), 'Tages-Vorschau lists cached exercise');
+    // 1 click on Schnellstart commits readiness and starts runner
+    qsBtn.listeners.click[0]();
+    await tick(); await tick();
+    assert.strictEqual(w.flow.getStage(), 'run', '1-click Schnellstart enters runner directly');
+    assert.ok(w.q.some((/** @type {any} */ o) => o.type === 'readiness'), 'readiness op queued');
+    assert.ok(w.q.some((/** @type {any} */ o) => o.type === 'session_start'), 'session_start op queued');
+    // Regression: real browser Element.children is an HTMLCollection without .filter()
+    const wCol = wire();
+    const tabCol = wCol.doc.getElementById('tab-heute');
+    Object.defineProperty(tabCol.children, 'filter', { value: undefined });
+    wCol.flow.start(); await tick();
+    assert.ok(findId(tabCol, 'flow-fold-offline'), 'ensureHojeSlot works when children has no .filter()');
+  }]);
   for (const [name, fn] of queue) { try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
   delete /** @type {any} */ (globalThis).Rules; delete /** @type {any} */ (globalThis).document;
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

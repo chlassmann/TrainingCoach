@@ -324,5 +324,25 @@ test('BodyMetrics sleep prefill: bodyToday.sleepMin prefills sleep chip (A/B/C) 
   assert.strictEqual(buttons(u2.root, 'C: unter 6 Std.')[0].attrs['aria-pressed'], 'true', 'manual sleep selection survives later refresh()');
 });
 
+test('quickCommit: commits normal readiness once, reuses clean state without duplicate op, and refuses when blocked or in painMode', () => {
+  const u = flowUi({ open: [] });
+  const r1 = S.quickCommit({ sleep: 'B', energy: 2 });
+  assert.strictEqual(r1.ok, true);
+  assert.strictEqual(r1.state.code, 'B2');
+  assert.strictEqual(r1.state.blocked, false);
+  assert.strictEqual(u.q.length, 1, 'one readiness op enqueued');
+  const r2 = S.quickCommit({ sleep: 'A', energy: 1 });
+  assert.strictEqual(r2.ok, true);
+  assert.strictEqual(r2.state.code, 'B2', 'already committed clean state is reused');
+  assert.strictEqual(u.q.length, 1, 'no duplicate readiness op enqueued');
+  // blocked state must refuse quickCommit (D7)
+  const uBlk = flowUi({ open: [] });
+  uBlk.tap('B: 6 bis 7 Std.'); uBlk.tap('2: normal'); uBlk.tap(S.TEXTS.ui.flag); uBlk.tap(S.TEXTS.ui.next);
+  uBlk.tap(S.TEXTS.ui.yes); uBlk.tap(S.TEXTS.ui.next); // red flag -> blocked
+  assert.strictEqual(S.getState().blocked, true);
+  const rBlk = S.quickCommit({ sleep: 'B', energy: 2 });
+  assert.strictEqual(rBlk.ok, false, 'quickCommit refused on blocked state');
+});
+
 if (failed) { console.log(failed + ' FAILED'); process.exit(1); }
 console.log('client_safety: all passed');

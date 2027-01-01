@@ -60,7 +60,7 @@ export function publicEntry(e) {
  * @param {string} key
  * @param {{value?: any, deviceId?: any, baseRev?: any, force?: any}} body
  * @param {string} nowIso
- * @returns {{ok: true, entry: ReturnType<typeof publicEntry>|null} | {ok: false, status: number, error: string, current?: any}}
+ * @returns {{ok: true, entry: ReturnType<typeof publicEntry>|null, unchanged?: boolean} | {ok: false, status: number, error: string, current?: any}}
  */
 export function applyStatePut(map, key, body, nowIso) {
   if (!CLIENT_STATE_KEYS.has(key)) return { ok: false, status: 404, error: `Unbekannter Zustandsschlüssel: ${key}` };
@@ -75,8 +75,12 @@ export function applyStatePut(map, key, body, nowIso) {
     return { ok: false, status: 409, error: 'Auf einem anderen Gerät geändert.', current: publicEntry(cur) };
   }
   if (!hasValue) {
+    if (!cur) return { ok: true, entry: null, unchanged: true };
     map.delete(key);
     return { ok: true, entry: null };
+  }
+  if (cur && cur.deviceId === deviceId && cur.value === text) {
+    return { ok: true, entry: publicEntry(cur), unchanged: true };
   }
   const entry = { value: text, deviceId, updatedAt: nowIso, rev: (cur ? cur.rev : 0) + 1 };
   map.set(key, entry);

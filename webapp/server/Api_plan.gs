@@ -305,11 +305,43 @@ function ApiPlan_buildInput_(ss, p) {
     });
     outRows.forEach(function (r) { if (r.Date === p.date) outRow = r; });
   }
+  // Default gym (last session's active gym, else first active gym) & default time budget (RuleParams time.cap.*, clamped 30..90)
+  var lastGym = '';
+  var sessionIds = Object.keys(gymOfSession);
+  if (sessionIds.length) lastGym = gymOfSession[sessionIds[sessionIds.length - 1]];
+  var activeGymIds = (pin.gyms || []).filter(function (g) { return !g.Active || String(g.Active).toUpperCase() === 'TRUE' || String(g.Active).trim() === '1'; }).map(function (g) { return String(g.Gym_ID || '').trim(); }).filter(Boolean);
+  var firstActiveGym = activeGymIds[0] || '';
+  var defaultGym = '';
+  [gymToday, lastGym, firstActiveGym].forEach(function (g) {
+    if (!defaultGym && g && /^GYM_[A-Za-z0-9_.:-]+$/.test(g) && (!activeGymIds.length || activeGymIds.indexOf(g) >= 0)) defaultGym = g;
+  });
+  if (!defaultGym) defaultGym = String(gymToday || lastGym || firstActiveGym || '');
+  var defaultMinutesFor = function (/** @type {string} */ isoDate) {
+    var rawCap = (typeof OutlookCore !== 'undefined' && typeof OutlookCore.capFor === 'function')
+      ? OutlookCore.capFor(isoDate, params)
+      : (function () {
+          var dw = new Date(Date.parse(String(isoDate) + 'T00:00:00Z')).getUTCDay();
+          var v = Number(params[(dw === 0 || dw === 6) ? 'time.cap.weekend' : 'time.cap.weekday']);
+          return isFinite(v) && v > 0 ? v : 90;
+        })();
+    var rounded = Math.round(Number(rawCap) || 90);
+    return Math.max(30, Math.min(90, rounded));
+  };
   // the training days of this week are exactly the outlook days with Training=yes; PlanCore plans them as a whole
   var weekEnd = new Date(Date.parse(weekStart + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
   var resolved = OutlookCore.applyToDays([], outRows.filter(function (r) { return r.Date >= weekStart && r.Date <= weekEnd; }));
-  var weekPlan = resolved.days.map(function (d) { return { date: d.date, gymId: d.gymId, minutes: d.minutes }; });
-  var splitWarnings = resolved.warnings;
+  var weekPlan = resolved.days.map(function (d) {
+    return {
+      date: d.date,
+      gymId: d.gymId || defaultGym,
+      minutes: Number(d.minutes) > 0 ? Number(d.minutes) : defaultMinutesFor(d.date)
+    };
+  });
+  var splitWarnings = (resolved.warnings || []).filter(function (w) {
+    if (w && w.code === 'outlook_gym_missing' && defaultGym) return false;
+    if (w && w.code === 'outlook_budget_missing') return false;
+    return true;
+  });
   var lowerMuscles = [];
   try {
     lowerMuscles = JSON.parse(Api_configRequired_(ss, 'plan.lower_muscles'));
@@ -330,7 +362,15 @@ function ApiPlan_buildInput_(ss, p) {
   // Re-plan a frozen week whenever any input that can change its concrete exercises or sets changes.
   var today = ApiPlan_today_(ss);
   var freeze = ApiPlan_freezeLoad_(ss, fmt, weekStart, weekPlan, outRows, plannerConfig, today);
-  if (freeze.frozen) weekPlan = freeze.frozen.weekPlan;
+  if (freeze.frozen && Array.isArray(freeze.frozen.weekPlan)) {
+    weekPlan = freeze.frozen.weekPlan.map(function (d) {
+      return {
+        date: d.date,
+        gymId: d.gymId || defaultGym,
+        minutes: Number(d.minutes) > 0 ? Number(d.minutes) : defaultMinutesFor(d.date)
+      };
+    });
+  }
   var weekDay = null;
   (weekPlan || []).forEach(function (d) { if (d.date === p.date) weekDay = d; });
   if (!p.weekView && outRow && String(outRow.Training).toLowerCase() === 'no') {
@@ -339,11 +379,8 @@ function ApiPlan_buildInput_(ss, p) {
   var outGym = outRow ? String(outRow.Gym_ID || '') : '';
   var outMin = outRow && outRow.Time_Budget_Min !== '' && outRow.Time_Budget_Min != null ? Number(outRow.Time_Budget_Min) : null;
 
-  // gym: explicit param, else the outlook row, else the gym of today's session, else the last session's gym
-  var gymId = String(p.gymId || outGym || gymToday || '');
-  var lastGym = '';
-  var ids = Object.keys(gymOfSession);
-  if (ids.length) lastGym = gymOfSession[ids[ids.length - 1]];
+  // gym: explicit param, else the outlook row, else the gym of today's session, else the last session's gym / first active gym
+  var gymId = String(p.gymId || outGym || gymToday || defaultGym || '');
   if (!gymId) gymId = lastGym;
   // time budget: explicit param, else the outlook row, else the weekday/weekend cap from RuleParams (CLAUDE.md: Mo-Fr 60, Sa/So 75)
   var dow = new Date(Date.parse(p.date + 'T00:00:00Z')).getUTCDay();

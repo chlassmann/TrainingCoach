@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Trainingscoach">
+  <rect width="512" height="512" rx="96" fill="#101418"/>
+  <circle cx="256" cy="256" r="196" fill="#F5C400"/>
+  <circle cx="256" cy="256" r="154" fill="none" stroke="#101418" stroke-width="16"/>
+  <circle cx="256" cy="256" r="64" fill="#101418"/>
+  <circle cx="256" cy="256" r="24" fill="#EDEEEF"/>
+  <rect x="238" y="76" width="36" height="44" rx="6" fill="#101418"/>
+  <rect x="238" y="392" width="36" height="44" rx="6" fill="#101418"/>
+  <rect x="76" y="238" width="44" height="36" rx="6" fill="#101418"/>
+  <rect x="392" y="238" width="44" height="36" rx="6" fill="#101418"/>
+</svg>

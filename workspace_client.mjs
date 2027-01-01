@@ -11,11 +11,6 @@ import {
   doc,
   getDoc,
   getDocFromServer,
-  getDocs,
-  collection,
-  query,
-  where,
-  limit,
 } from 'firebase/firestore';
 import appletConfig from './firebase-applet-config.json';
 import dbPin from './firestore-database.json';
@@ -141,6 +136,16 @@ const state = {
   seedBusy: false,
   exportBusy: false,
   lastImportReport: null,
+  // Live server-process Firestore usage counters (0 DB reads via /api/db/usage)
+  usageStats: null,
+  usageLoading: false,
+  usageError: '',
+  // PWA installability & connectivity state
+  pwaDeferredPrompt: null,
+  pwaInstalled: false,
+  pwaIsIOS: false,
+  pwaIOSGuideOpen: false,
+  isOnline: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
 };
 
 function clearBootstrapCache() {
@@ -277,17 +282,32 @@ function installRemoteState() {
   }
   /** @type {Record<string, number>} */
   const revs = {};
+  /** @type {Promise<Record<string, any>> | null} */
+  let inflightLoad = null;
   window.TcRemoteState = {
     deviceId,
-    async load() {
-      const body = await apiFetch('/api/state', { method: 'GET', skipAuthLogout: true });
-      const items = (body && body.items) || {};
-      for (const [k, e] of Object.entries(items)) {
-        if (e && e.deviceId === deviceId) revs[k] = Number(e.rev) || 0;
+    load() {
+      if (window.TcOffline && typeof window.TcOffline.isOffline === 'function' && window.TcOffline.isOffline()) {
+        return Promise.resolve({});
       }
-      return items;
+      if (inflightLoad) return inflightLoad;
+      inflightLoad = apiFetch('/api/state', { method: 'GET', skipAuthLogout: true })
+        .then((body) => {
+          const items = (body && body.items) || {};
+          for (const [k, e] of Object.entries(items)) {
+            if (e && e.deviceId === deviceId) revs[k] = Number(e.rev) || 0;
+          }
+          return items;
+        })
+        .finally(() => {
+          inflightLoad = null;
+        });
+      return inflightLoad;
     },
     async save(key, value, opts = {}) {
+      if (window.TcOffline && typeof window.TcOffline.isOffline === 'function' && window.TcOffline.isOffline()) {
+        return { ok: false, offline: true, status: 0, error: 'Offline-Modus aktiv' };
+      }
       try {
         const body = await apiFetch('/api/state/' + encodeURIComponent(key), {
           method: 'PUT',
@@ -321,36 +341,156 @@ async function loadFirestoreWorkspaceSummary(uid) {
     return null;
   }
 
-  const tablesPath = `users/${uid}/tables`;
-  let totalRows = 0;
-  let tabCount = Number(wsData.tabCount || 0);
-  try {
-    const q = query(
-      collection(db, 'users', uid, 'tables'),
-      where('ownerId', '==', uid),
-      limit(120)
-    );
-    const snap = await getDocs(q);
-    tabCount = snap.size || tabCount;
-    snap.forEach((d) => {
-      totalRows += Number(d.data()?.rowCount || 0);
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, tablesPath);
-  }
-
   const updatedIso =
     wsData.updatedAt && typeof wsData.updatedAt.toDate === 'function'
       ? wsData.updatedAt.toDate().toISOString()
       : new Date().toISOString();
 
+  // Do NOT list users/{uid}/tables on every page load just to sum rowCount (~35-40 extra reads).
+  // totalRows is filled lazily from the server's warm cache (/api/db/status) when the DB menu is opened.
   return {
-    tabCount,
-    totalRows,
+    tabCount: Number(wsData.tabCount || 0),
+    totalRows: null,
     sourceSheetId: String(wsData.sourceSheetId || ''),
     sourceSheetTitle: String(wsData.sourceSheetTitle || ''),
     lastSyncedAt: updatedIso,
   };
+}
+
+async function refreshWorkspaceSummaryFromServerCache() {
+  if (!state.workspace || state.workspace.totalRows != null) return;
+  try {
+    const status = await apiFetch('/api/db/status', { method: 'GET', skipAuthLogout: true });
+    if (status && status.initialized && state.workspace) {
+      state.workspace = {
+        ...state.workspace,
+        tabCount: Number(status.tabCount || state.workspace.tabCount || 0),
+        totalRows: typeof status.totalRows === 'number' ? status.totalRows : state.workspace.totalRows,
+        lastSyncedAt: status.syncedAt || state.workspace.lastSyncedAt,
+      };
+      if (state.dbMenuOpen) renderOverlay();
+    }
+  } catch {
+    // non-fatal: modal stays open with tabCount
+  }
+}
+
+async function loadFirestoreUsageStats() {
+  if (state.usageLoading) return;
+  state.usageLoading = true;
+  state.usageError = '';
+  if (state.dbMenuOpen) renderOverlay();
+  try {
+    const stats = await apiFetch('/api/db/usage', { method: 'GET', skipAuthLogout: true });
+    state.usageStats = stats;
+  } catch (err) {
+    state.usageError = err?.message || 'Zähler konnten nicht geladen werden.';
+  } finally {
+    state.usageLoading = false;
+    if (state.dbMenuOpen) renderOverlay();
+  }
+}
+
+const USAGE_KIND_DE = {
+  fullHydrate: 'Voll-Hydrate',
+  checkChangedTables: 'Änderungs-Check',
+  loadSingleTable: 'Einzeltabelle (Check)',
+  loadTableFromMeta: 'Geänderte Tabelle laden',
+  saveTables: 'Tabellen speichern',
+  getWorkspaceDoc: 'Workspace-Kopf lesen',
+  upsertWorkspaceDoc: 'Workspace-Kopf schreiben',
+};
+
+// ---------- PWA Lifecycle (Service Worker, Install Prompt, Offline Indicator) ----------
+
+function initPwaLifecycle() {
+  if (typeof window === 'undefined') return;
+  const standalone =
+    (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
+    window.navigator.standalone === true;
+  state.pwaInstalled = Boolean(standalone);
+  state.pwaIsIOS = /iphone|ipad|ipod/i.test(String(window.navigator.userAgent || ''));
+  state.isOnline = window.navigator.onLine !== false;
+
+  window.addEventListener('beforeinstallprompt', (ev) => {
+    ev.preventDefault();
+    state.pwaDeferredPrompt = ev;
+    renderHeaderControl();
+    if (state.dbMenuOpen) renderOverlay();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    state.pwaInstalled = true;
+    state.pwaDeferredPrompt = null;
+    state.pwaIOSGuideOpen = false;
+    renderHeaderControl();
+    if (state.dbMenuOpen) renderOverlay();
+    if (window.TcNotify) window.TcNotify('Trainingscoach wurde als App installiert.', 'ok');
+  });
+
+  const syncOnline = () => {
+    state.isOnline = window.navigator.onLine !== false;
+    renderOfflineBar();
+  };
+  window.addEventListener('online', syncOnline);
+  window.addEventListener('offline', syncOnline);
+  window.addEventListener('tc-offline-change', renderOfflineBar);
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((err) => {
+      console.warn('Service Worker registration skipped:', err?.message || err);
+    });
+  }
+}
+
+async function triggerPwaInstall() {
+  if (state.pwaInstalled) return;
+  if (state.pwaDeferredPrompt) {
+    const promptEv = state.pwaDeferredPrompt;
+    try {
+      await promptEv.prompt();
+      const choice = await promptEv.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        state.pwaInstalled = true;
+        state.pwaDeferredPrompt = null;
+      }
+    } catch {
+      // ignore cancelled/unsupported prompt
+    }
+    renderHeaderControl();
+    if (state.dbMenuOpen) renderOverlay();
+    return;
+  }
+  if (state.pwaIsIOS) {
+    state.pwaIOSGuideOpen = true;
+    renderOverlay();
+  }
+}
+
+function renderOfflineBar() {
+  if (typeof document === 'undefined' || !document.body) return;
+  const manualOff = Boolean(window.TcOffline && typeof window.TcOffline.isManualOffline === 'function' && window.TcOffline.isManualOffline());
+  const offlineNow = !state.isOnline || manualOff;
+  let bar = document.getElementById('tc-pwa-offline-bar');
+  if (!offlineNow) {
+    if (bar) bar.remove();
+    return;
+  }
+  const text = manualOff
+    ? 'Offline-Modus aktiv – Training wird rein lokal gespeichert'
+    : 'Offline – gespeicherte Daten & Warteschlange aktiv';
+  if (!bar) {
+    bar = el(
+      'div',
+      { id: 'tc-pwa-offline-bar', role: 'status', 'aria-live': 'polite' },
+      el('span', { className: 'pwa-off-dot', 'aria-hidden': 'true' }),
+      el('span', { className: 'pwa-off-txt' }, text)
+    );
+    document.body.appendChild(bar);
+  } else {
+    const txt = bar.querySelector('.pwa-off-txt');
+    if (txt) txt.textContent = text;
+  }
 }
 
 // ---------- Styles ----------
@@ -427,6 +567,27 @@ function injectStyles() {
     #tc-ws-header-btn .ws-dot {
       width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: 0 0 auto;
     }
+    #tc-pwa-install-btn {
+      display: inline-flex; align-items: center; gap: 5px; margin: 0; min-height: var(--tc-btn-sm, 34px);
+      padding: var(--tc-btn-pad, 4px 10px); font-size: var(--tc-font-sm, 13px); font-weight: 700;
+      border: 1.5px solid var(--ink); border-radius: var(--tc-radius);
+      background: var(--plate); color: var(--plate-ink); white-space: nowrap;
+    }
+    body.running #tc-pwa-install-btn, body.running #tc-pwa-offline-bar { display: none; }
+    #tc-pwa-offline-bar {
+      position: fixed; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); left: 10px; right: 10px; max-width: 420px;
+      z-index: 190; display: flex; align-items: center; gap: 8px;
+      padding: 8px 12px; border-radius: var(--tc-radius);
+      background: var(--amber-bg); color: var(--amber); border: 1.5px solid var(--amber);
+      font-size: var(--tc-font-sm, 14px); font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,.22);
+    }
+    #tc-pwa-offline-bar .pwa-off-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--amber); flex: 0 0 auto;
+    }
+    .ws-usage-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+    .ws-usage-kpi { background: var(--card); border: 1px solid var(--ln); border-radius: var(--tc-radius); padding: 6px 8px; }
+    .ws-usage-kpi b { display: block; font-size: var(--tc-font-lg, 18px); font-variant-numeric: tabular-nums; }
+    .ws-usage-kpi span { font-size: var(--tc-font-xs, 12px); color: var(--mu); }
     #tc-ws-confirm-backdrop {
       position: fixed; inset: 0; z-index: 350; background: rgba(16, 20, 24, 0.78);
       display: flex; align-items: center; justify-content: center; padding: 16px;
@@ -1208,6 +1369,25 @@ function bootOrRefreshApp(forceRebootstrap = false) {
 function renderHeaderControl() {
   const header = document.querySelector('header.top');
   if (!header) return;
+  const status = document.getElementById('status');
+
+  // In-app PWA install button (hidden automatically when already running in standalone mode)
+  let pwaBtn = document.getElementById('tc-pwa-install-btn');
+  const canShowInstall = !state.pwaInstalled && (Boolean(state.pwaDeferredPrompt) || state.pwaIsIOS);
+  if (!canShowInstall) {
+    if (pwaBtn) pwaBtn.remove();
+  } else {
+    if (!pwaBtn) {
+      pwaBtn = document.createElement('button');
+      pwaBtn.id = 'tc-pwa-install-btn';
+      pwaBtn.type = 'button';
+      pwaBtn.addEventListener('click', triggerPwaInstall);
+      header.insertBefore(pwaBtn, status || null);
+    }
+    pwaBtn.textContent = state.pwaDeferredPrompt ? 'App installieren' : 'Auf iPhone installieren';
+    pwaBtn.title = 'Trainingscoach auf dem Startbildschirm installieren';
+  }
+
   let btn = document.getElementById('tc-ws-header-btn');
   if (state.needsAuth || !state.workspace) {
     if (btn) btn.remove();
@@ -1220,8 +1400,8 @@ function renderHeaderControl() {
     btn.addEventListener('click', () => {
       state.dbMenuOpen = true;
       renderOverlay();
+      refreshWorkspaceSummaryFromServerCache();
     });
-    const status = document.getElementById('status');
     header.insertBefore(btn, status || null);
   }
   btn.textContent = '';
@@ -1285,7 +1465,7 @@ function renderOverlay() {
   document.body.classList.toggle('ws-gated', shouldGate);
   renderHeaderControl();
 
-  if (!shouldGate && !state.dbMenuOpen && !state.importModalOpen && !state.driveImportModalOpen) {
+  if (!shouldGate && !state.dbMenuOpen && !state.importModalOpen && !state.driveImportModalOpen && !state.pwaIOSGuideOpen) {
     renderConfirmModal();
     return;
   }
@@ -1293,7 +1473,9 @@ function renderOverlay() {
   const backdrop = el('div', {
     id: 'tc-ws-backdrop',
     className:
-      (state.dbMenuOpen || state.importModalOpen || state.driveImportModalOpen) && state.workspace ? 'modal-mode' : '',
+      (state.dbMenuOpen || state.importModalOpen || state.driveImportModalOpen || state.pwaIOSGuideOpen) && state.workspace
+        ? 'modal-mode'
+        : '',
   });
 
   if (state.isCheckingAuth) {
@@ -1663,8 +1845,92 @@ function renderOverlay() {
         )
       )
     );
+  } else if (state.pwaIOSGuideOpen) {
+    backdrop.appendChild(
+      el(
+        'div',
+        { className: 'ws-card', role: 'dialog', 'aria-modal': 'true' },
+        el('div', { className: 'ws-kicker' }, 'Handy-App (PWA)'),
+        el('h2', { className: 'ws-title' }, 'Auf iPhone / iPad installieren'),
+        el(
+          'div',
+          { className: 'ws-meta-box' },
+          el('div', null, '1. Tippe unten in Safari auf das ', el('strong', { style: 'min-width:0' }, 'Teilen-Symbol'), '.'),
+          el('div', null, '2. Scrolle nach unten und tippe auf ', el('strong', { style: 'min-width:0' }, 'Zum Home-Bildschirm'), '.'),
+          el('div', null, '3. Mit ', el('strong', { style: 'min-width:0' }, 'Hinzufügen'), ' bestätigen – Trainingscoach startet danach im Vollbild wie eine native App.')
+        ),
+        el(
+          'div',
+          { className: 'ws-actions' },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'primary',
+              onClick: () => {
+                state.pwaIOSGuideOpen = false;
+                renderOverlay();
+              },
+            },
+            'Verstanden'
+          )
+        )
+      )
+    );
   } else if (state.dbMenuOpen && state.workspace) {
     const w = state.workspace;
+    const usage = state.usageStats;
+    const usageEntries = usage && usage.byKind ? Object.entries(usage.byKind).sort((a, b) => (b[1].reads + b[1].writes) - (a[1].reads + a[1].writes)) : [];
+    const usageDetails = el(
+      'details',
+      {
+        className: 'ws-meta-box',
+        open: usage || state.usageLoading || state.usageError ? true : false,
+        onToggle: (e) => {
+          if (e.target.open && !state.usageStats && !state.usageLoading) {
+            loadFirestoreUsageStats();
+          }
+        },
+      },
+      el('summary', { style: 'cursor:pointer;font-weight:700;' }, 'Firestore-Zugriffe seit Serverstart (0 DB-Reads)'),
+      state.usageLoading
+        ? el('p', { className: 'ws-sub', style: 'margin:8px 0 0;' }, 'Lade Server-Zähler …')
+        : state.usageError
+          ? el('div', { className: 'ws-notice err', style: 'margin:8px 0 0;' }, state.usageError)
+          : usage
+            ? el(
+                'div',
+                { style: 'margin-top:8px;' },
+                el(
+                  'div',
+                  { className: 'ws-usage-grid' },
+                  el('div', { className: 'ws-usage-kpi' }, el('b', null, String(usage.reads ?? 0)), el('span', null, 'Lesezugriffe')),
+                  el('div', { className: 'ws-usage-kpi' }, el('b', null, String(usage.writes ?? 0)), el('span', null, 'Schreibzugriffe'))
+                ),
+                usage.since ? el('div', { style: 'font-size:12px;color:var(--mu);margin-bottom:6px;' }, 'Seit ' + formatIsoShort(usage.since)) : null,
+                usageEntries.length
+                  ? el(
+                      'div',
+                      { style: 'font-size:13px;max-height:130px;overflow-y:auto;' },
+                      ...usageEntries.map(([k, v]) =>
+                        el('div', null, `${USAGE_KIND_DE[k] || k}: ${v.reads || 0} R / ${v.writes || 0} W (${v.calls || 0}×)`)
+                      )
+                    )
+                  : el('div', { style: 'font-size:13px;color:var(--mu);' }, 'Noch keine Operationen gezählt.'),
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    style: 'margin-top:8px;width:100%;',
+                    disabled: state.usageLoading,
+                    onClick: loadFirestoreUsageStats,
+                  },
+                  'Zähler aktualisieren'
+                )
+              )
+            : el('p', { className: 'ws-sub', style: 'margin:8px 0 0;' }, 'Aufklappen zum Laden der Live-Zähler.')
+    );
+
     backdrop.appendChild(
       el(
         'div',
@@ -1677,10 +1943,11 @@ function renderOverlay() {
           el('div', null, el('strong', null, 'Konto:'), state.user?.email || ''),
           el('div', null, el('strong', null, 'Speicher:'), 'Firebase Firestore (kein Live-Sheet)'),
           el('div', null, el('strong', null, 'Tabellen:'), String(w.tabCount || 0)),
-          el('div', null, el('strong', null, 'Datensätze:'), String(w.totalRows || 0)),
+          el('div', null, el('strong', null, 'Datensätze:'), w.totalRows != null ? String(w.totalRows) : 'nach Sync sichtbar'),
           w.sourceSheetTitle ? el('div', null, el('strong', null, 'Importiert von:'), w.sourceSheetTitle) : null,
           w.lastSyncedAt ? el('div', null, el('strong', null, 'Letzter Sync:'), formatIsoShort(w.lastSyncedAt)) : null
         ),
+        usageDetails,
         state.lastImportReport && state.lastImportReport.importedTabs.length
           ? el(
               'details',
@@ -1730,6 +1997,26 @@ function renderOverlay() {
             state.exportBusy ? 'Exportiere …' : 'Backup als JSON herunterladen'
           )
         ),
+        !state.pwaInstalled && (state.pwaDeferredPrompt || state.pwaIsIOS)
+          ? el(
+              'div',
+              null,
+              el('hr', { className: 'ws-divider' }),
+              el('div', { className: 'ws-kicker' }, 'Handy-App (PWA)'),
+              el(
+                'div',
+                { className: 'ws-actions' },
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: triggerPwaInstall,
+                  },
+                  state.pwaDeferredPrompt ? 'Als App auf diesem Gerät installieren' : 'Anleitung: Auf iPhone installieren'
+                )
+              )
+            )
+          : null,
         el('hr', { className: 'ws-divider' }),
         el('div', { className: 'ws-kicker' }, 'Wartung & On-Demand-Aktionen'),
         el(
@@ -1798,6 +2085,8 @@ function renderOverlay() {
 // ---------- Boot Auth Listener ----------
 
 function startAuthWatcher() {
+  initPwaLifecycle();
+  renderOfflineBar();
   renderOverlay();
   onAuthStateChanged(auth, (user) => {
     if (isSigningIn) return;

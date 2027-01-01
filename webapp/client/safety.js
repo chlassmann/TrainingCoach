@@ -453,6 +453,31 @@ var TcSafety = (function () {
     restoreRemote();
   }
 
+  /**
+   * One-click normal readiness commit (no warning flag). Refuses if today is blocked or painMode is active (D7).
+   * If today's readiness is already committed cleanly, returns it without enqueueing a duplicate op.
+   * @param {{sleep?:string, energy?:number}} [opts]
+   * @returns {{ok:boolean, state:any, msg?:string}}
+   */
+  function quickCommit(opts) {
+    if (!ctx) return { ok: false, state: null, msg: 'Nicht initialisiert.' };
+    var today = ctx.isoToday();
+    if (current && current.date === today) {
+      if (current.blocked) return { ok: false, state: current, msg: 'Training ist gesperrt.' };
+      if (current.painMode) return { ok: false, state: current, msg: 'Schmerzmodus aktiv – bitte regulär prüfen.' };
+      return { ok: true, state: current };
+    }
+    if (carriedPain()) return { ok: false, state: current, msg: 'Schmerzmodus aktiv – bitte regulär prüfen.' };
+    var o = opts || {};
+    var sleep = /^(A|B|C)$/.test(String(o.sleep || '')) ? String(o.sleep) : 'B';
+    var energy = [1, 2, 3].indexOf(Number(o.energy)) >= 0 ? Number(o.energy) : 2;
+    var res = evaluate({ sleep: sleep, energy: energy, flag: false, painMode: null, keywords: keywords() });
+    if (res.blocked || res.painMode) return { ok: false, state: current, msg: 'Bitte Sicherheitsfragen beantworten.' };
+    commit({ sleep: sleep, energy: energy, flag: false }, res, null, null);
+    if (refreshFn) refreshFn();
+    return { ok: true, state: current };
+  }
+
   /** The flow shell changed an answer outside this module (gym, time): redraw the select/saved view, the selection stays. */
   function refresh() { if (refreshFn) refreshFn(); }
   function reopen() { if (reopenFn) reopenFn(); }
@@ -462,7 +487,7 @@ var TcSafety = (function () {
   /** @param {any} r test hook: replace the Rules object (pure-function tests use the real one by default) */
   function _setRules(r) { rulesOverride = r; }
 
-  return { init: init, refresh: refresh, reopen: reopen, getView: getView, onNoWarning: onNoWarning, onEvent: onEvent, checkText: checkText, getState: getState, getEvents: getEvents,
+  return { init: init, refresh: refresh, reopen: reopen, quickCommit: quickCommit, getView: getView, onNoWarning: onNoWarning, onEvent: onEvent, checkText: checkText, getState: getState, getEvents: getEvents,
     evaluate: evaluate, buildOpPayload: buildOpPayload, buildCode: buildCode, sleepGradeFromMinutes: sleepGradeFromMinutes, textGate: textGate, TEXTS: TEXTS, RED_KEYS: RED_KEYS, MSK_KEYS: MSK_KEYS, _setRules: _setRules };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = TcSafety;
