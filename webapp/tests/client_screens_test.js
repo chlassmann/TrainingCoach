@@ -888,7 +888,7 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(!root.text.includes('Dasselbe Modell, Lasten teilen?'), 'all confirmations dismissed after Nein');
   });
 
-  await test('E-9 gym picker retries an empty catalog and resets filters and selection when switching gyms', async () => {
+  await test('E-9 gym picker resets state and ignores late responses when switching gyms', async () => {
     class El {
       /** @type {any[]} */ children = [];
       /** @type {Record<string,any>} */ attrs = {};
@@ -919,6 +919,8 @@ const ctxPlan = { weekOf, nowIso: NOW };
     let searchCalls = 0;
     let deferContexts = false;
     /** @type {Array<{resolve:()=>void}>} */ const pendingContexts = [];
+    let deferLinks = false;
+    /** @type {Array<{resolve:()=>void}>} */ const pendingLinks = [];
     const root = new El('div');
     const ctx = {
       root, externalNav: true, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
@@ -932,6 +934,10 @@ const ctxPlan = { weekOf, nowIso: NOW };
           const respond = () => ({ ok: true, data: { gymId: args[0], gyms, links: snapshot.links, catalog: snapshot.catalog, manufacturers: ['gym80', 'Technogym'], exerciseDevices: {}, deviceExercises: {}, deviceLast: {}, deviceGymLoads: {} } });
           if (deferContexts) return new Promise((resolve) => pendingContexts.push({ resolve: () => resolve(respond()) }));
           return Promise.resolve(respond());
+        }
+        if (fn === 'api_linkDevices') {
+          if (deferLinks) return new Promise((resolve) => pendingLinks.push({ resolve: () => resolve({ ok: true, data: { saved: args[1].length } }) }));
+          return Promise.resolve({ ok: true, data: { saved: args[1].length } });
         }
         if (fn === 'api_catalogSearch') { searchCalls++; return Promise.resolve({ ok: true, data: { devices: catalog, manufacturers: ['gym80', 'Technogym'] } }); }
         return Promise.resolve({ ok: false, err: { code: 'OFFLINE', msg: 'offline' } });
@@ -974,6 +980,17 @@ const ctxPlan = { weekOf, nowIso: NOW };
     pendingContexts[0].resolve(); await flush();
     assert.ok(root.text.includes('Chest Press'), 'the newer gym context survives a late older response');
     assert.ok(!root.text.includes('EQ_old'), 'a late response must not inject links from the previous gym');
+    deferContexts = false;
+    deferLinks = true;
+    click(root, 'Gerät hinzufügen'); await flush();
+    const deviceButtons = findAll(root, (e) => e.tag === 'button' && e.attrs['data-eq']);
+    deviceButtons[0].l.click.forEach((/** @type {any} */ f) => f({}));
+    click(root, 'Verknüpfen (1)');
+    assert.equal(pendingLinks.length, 1);
+    click(root, 'Zurück'); click(root, 'Zurück'); click(root, 'Sportpark Elz'); await flush();
+    click(root, 'Zurück'); click(root, 'Fitness First Limburg'); await flush();
+    pendingLinks[0].resolve(); await flush();
+    assert.ok(!root.text.includes('Auch in anderen Gyms vorhanden?'), 'a late link response must not change the current gym view');
   });
 
   await test('E-9 pure helpers in TcScreens.__test: presentDe, gymLinkRows, linkCountFor', () => {

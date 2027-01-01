@@ -510,14 +510,22 @@ app.post('/api/db/seed-default', async (req, res) => {
         throw new FirestoreApiError(409, 'Die Firestore-Datenbank enthält bereits Tabellen. Der Standard-Seed wurde nicht ausgeführt.');
       }
       const seedTabs = buildDefaultSeedTabs(schemaTabs);
+      if (!existingWorkspace) {
+        await upsertWorkspaceDoc(auth.idToken, auth.user, {
+          sourceSheetId: '',
+          sourceSheetTitle: '',
+          tabCount: 0,
+          schemaVersion,
+        });
+      }
+      const persistedState = existingSnap?.persistedState || new Map();
+      const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, seedTabs, persistedState);
       await upsertWorkspaceDoc(auth.idToken, auth.user, {
         sourceSheetId: '',
         sourceSheetTitle: '',
         tabCount: seedTabs.length,
         schemaVersion,
       });
-      const persistedState = existingSnap?.persistedState || new Map();
-      const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, seedTabs, persistedState);
       const entry = await adoptAfterBulkSave(auth, existingSnap, seedTabs, persistedState, {
         sourceSheetId: '',
         sourceSheetTitle: '',
