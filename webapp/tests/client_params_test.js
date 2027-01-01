@@ -37,7 +37,9 @@ function mk(o = {}) {
   const ctx = {
     call: (/** @type {string} */ fn, /** @type {any[]} */ ...a) => {
       calls.push([fn].concat(a));
-      if (fn === 'api_listRuleParams') return Promise.resolve({ ok: true, data: { items: PARAMS, principleIds: ['P01'] } });
+      if (fn === 'api_listRuleParams') return Promise.resolve({ ok: true, data: { items: PARAMS, principleIds: ['P01'],
+        knownParams: { 'corridor.target.min': { label: 'Wochenziel Sätze (Minimum)', unit: 'sets', scope: 'global', defaultValue: 12, description: 'Unteres Zielvolumen' } },
+        missingParams: [{ paramId: 'time.util.min_ratio', label: 'Mindest-Zeitauslastung', unit: 'ratio', scope: 'global', defaultValue: 0.85, description: 'Anteil des Zeitbudgets' }] } });
       if (fn === 'api_listPrinciples') return Promise.resolve({ ok: true, data: { items: PRINZ } });
       if (fn === 'api_listConfig') return Promise.resolve({ ok: true, data: { items: CFG, types: ['int', 'num', 'text', 'bool', 'json'] } });
       if (o.saveErr) return Promise.resolve({ ok: false, err: o.saveErr });
@@ -94,6 +96,17 @@ const typeIn = (/** @type {any} */ n, /** @type {string} */ id, /** @type {strin
     const s = mk({ saveErr: { code: 'STALE_REV', msg: 'x' } }); const m2 = mount('param', s.ctx); await tick(); await tick();
     fire(btn(m2.box, 'Parameter bearbeiten'), 'click'); fire(btn(m2.box, 'Speichern'), 'click'); await tick(); await tick();
     assert.ok(m2.box.text.includes('inzwischen geändert'), 'stale hint'); assert.ok(!findAll(m2.box, (e) => e.attrs.id === 'param-form').length, 'draft dropped');
+  });
+
+  await test('RuleParams: renders German labels/descriptions from knownParams and missingParams Anlegen pre-fills the form', async () => {
+    const { ctx } = mk(); const m = mount('param', ctx); await tick(); await tick();
+    assert.ok(m.box.text.includes('Wochenziel Sätze (Minimum)'), 'known label shown');
+    assert.ok(m.box.text.includes('Unteres Zielvolumen'), 'known description shown');
+    assert.ok(m.box.text.includes('Mindest-Zeitauslastung'), 'missing param listed');
+    fire(btn(m.box, 'Parameter anlegen: time.util.min_ratio'), 'click');
+    assert.strictEqual(findAll(m.box, (e) => e.attrs.id === 'param-id')[0].value, 'time.util.min_ratio');
+    assert.strictEqual(findAll(m.box, (e) => e.attrs.id === 'param-value')[0].value, '0,85');
+    assert.strictEqual(findAll(m.box, (e) => e.attrs.id === 'param-unit')[0].value, 'ratio');
   });
 
   await test('Principles: current version shown with history toggle; edit = new version call with evidence array and baseRev', async () => {

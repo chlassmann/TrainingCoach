@@ -346,7 +346,10 @@ function api_createExercise(opId, name, muscle, aliasFor, muscleRoles, aliasName
     });
     if (out.busy) return { err: { code: 'LOCK_BUSY' }, retryable: true };
     if (out.err) return { err: out.err };
-    if (out.bump) Api_bumpVersion_(); // exercise map changed: the next bootstrap must not serve the cached payload
+    if (out.bump) {
+      Api_bumpVersion_(); // exercise map changed: the next bootstrap must not serve the cached payload
+      try { if (typeof API_FORMS_CACHE_KEY !== 'undefined') CacheService.getScriptCache().remove(API_FORMS_CACHE_KEY); } catch (e) { /* cache clear is best-effort */ }
+    }
     Api_log_('INFO', 'createExercise', nm + ' [' + muscleRows.map(function (/** @type {any} */ mr) { return mr.Muscle + '/' + mr.Role; }).join(',') + ']' + ((aliasFor ? ' -> alias ' + String(aliasFor) : '') + (aliasNorm ? ' -> name ' + aliasNorm : '')), { exerciseId: String(out.data && out.data.exerciseId || '') });
     return { data: out.data };
   }, 'createExercise');

@@ -20,7 +20,7 @@ var TcParams = (function () {
 
   /** @type {{param:any, prinz:any, konfig:any}} */
   var S = { param: fresh(), prinz: fresh(), konfig: fresh() };
-  function fresh() { return { items: null, loading: false, tried: false, err: '', msg: '', draft: null, busy: false, extra: null, open: {} }; }
+  function fresh() { return { items: null, loading: false, tried: false, err: '', msg: '', draft: null, busy: false, extra: null, known: null, missing: null, open: {} }; }
 
   /** @param {string} p @returns {string} */
   function newOpId(p) { return 'OP_' + p + '-' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); }
@@ -122,7 +122,7 @@ var TcParams = (function () {
   /** @param {any} ctx @param {() => void} rerender @returns {Promise<void>} */
   function loadParam(ctx, rerender) {
     var s = S.param;
-    return load(ctx, s, 'api_listRuleParams', function (d) { s.items = d.items || []; s.extra = d.principleIds || []; }, rerender, 'Rechenparameter konnten nicht geladen werden.');
+    return load(ctx, s, 'api_listRuleParams', function (d) { s.items = d.items || []; s.extra = d.principleIds || []; s.known = d.knownParams || {}; s.missing = d.missingParams || []; }, rerender, 'Rechenparameter konnten nicht geladen werden.');
   }
   /** @param {any} ctx @param {() => void} rerender @param {any[]} kids */
   function paramInto(ctx, rerender, kids) {
@@ -131,16 +131,36 @@ var TcParams = (function () {
     status(s, kids);
     var d = s.draft;
     var items = s.items || [];
+    var known = s.known || {};
+    var missing = s.missing || [];
     items.filter(function (/** @type {any} */ r) { return r.Status !== 'superseded' || s.open.all; }).forEach(function (/** @type {any} */ r) {
       var act = r.Status !== 'superseded';
+      var meta = known[r.Param_ID] || null;
+      var valText = String(r.Value == null ? '' : r.Value).replace('.', ',');
       kids.push(h('div', { 'data-param': r.Param_ID, style: 'border-bottom:1px solid var(--ln);padding:8px 0;' + (act ? '' : 'opacity:.7;') }, [
-        h('div', { style: 'font-weight:600;' }, r.Param_ID + (r.Scope && r.Scope !== 'global' ? ' (' + r.Scope + ')' : '') + ': ' + r.Value + (r.Unit ? ' ' + r.Unit : '')),
-        h('div', { style: MUTED }, 'Status: ' + (STATUS_DE[/** @type {'active'} */ (r.Status)] || r.Status) + (r.Principle_ID ? ' · Prinzip ' + r.Principle_ID : '') + (r.Valid_From ? ' · gültig ab ' + r.Valid_From : '')),
+        h('div', { style: 'font-weight:600;' }, (meta && meta.label ? meta.label + ': ' : r.Param_ID + (r.Scope && r.Scope !== 'global' ? ' (' + r.Scope + ')' : '') + ': ') + valText + (r.Unit ? ' ' + r.Unit : '')),
+        meta && meta.description ? h('div', { style: MUTED }, meta.description) : null,
+        h('div', { style: MUTED }, (meta && meta.label ? r.Param_ID + (r.Scope && r.Scope !== 'global' ? ' (' + r.Scope + ')' : '') + ' · ' : '') + 'Status: ' + (STATUS_DE[/** @type {'active'} */ (r.Status)] || r.Status) + (r.Principle_ID ? ' · Prinzip ' + r.Principle_ID : '') + (r.Valid_From ? ' · gültig ab ' + r.Valid_From : '')),
         act ? h('button', { type: 'button', style: BTN, 'aria-label': 'Parameter bearbeiten: ' + r.Param_ID, disabled: s.busy,
-          onclick: function () { s.draft = { create: false, paramId: r.Param_ID, scope: r.Scope || 'global', value: String(r.Value), unit: String(r.Unit || ''), principleId: String(r.Principle_ID || ''), validFrom: String(r.Valid_From || ''), status: r.Status || 'active', baseRev: revOf(r.rev) }; s.err = ''; s.msg = ''; rerender(); } }, 'Bearbeiten') : null
+          onclick: function () { s.draft = { create: false, paramId: r.Param_ID, scope: r.Scope || 'global', value: String(r.Value == null ? '' : r.Value).replace('.', ','), unit: String(r.Unit || ''), principleId: String(r.Principle_ID || ''), validFrom: String(r.Valid_From || ''), status: r.Status || 'active', baseRev: revOf(r.rev) }; s.err = ''; s.msg = ''; rerender(); } }, 'Bearbeiten') : null
       ]));
     });
     if (s.items && !items.length) kids.push(note('Noch keine Rechenparameter.'));
+    if (missing.length && !d) {
+      var missBox = h('details', { class: 'tc-fold', 'data-fold': 'Weitere Rechenparameter', open: s.open.missing ? true : null, style: BOX, ontoggle: function (/** @type {any} */ ev) { s.open.missing = !!(ev && ev.target && ev.target.open); } }, []);
+      missBox.appendChild(h('summary', { style: 'cursor:pointer;font-weight:700;min-height:var(--tc-btn-sm);display:flex;align-items:center;' }, 'Weitere Rechenparameter (noch nicht angelegt, ' + missing.length + ')'));
+      missing.forEach(function (/** @type {any} */ m) {
+        var defText = m.defaultValue == null ? '' : String(m.defaultValue).replace('.', ',');
+        missBox.appendChild(h('div', { 'data-missing-param': m.paramId, style: 'border-top:1px solid var(--ln);padding:8px 0;' }, [
+          h('div', { style: 'font-weight:600;' }, String(m.label || m.paramId)),
+          h('div', { style: MUTED }, m.paramId + (m.unit ? ' · ' + m.unit : '') + (defText ? ' · Vorschlag: ' + defText : '')),
+          m.description ? h('div', { style: MUTED }, String(m.description)) : null,
+          h('button', { type: 'button', style: BTN, 'aria-label': 'Parameter anlegen: ' + m.paramId, disabled: s.busy,
+            onclick: function () { s.draft = { create: true, paramId: m.paramId, scope: m.scope || 'global', value: defText, unit: String(m.unit || ''), principleId: '', validFrom: '', status: 'active', baseRev: 0 }; s.err = ''; s.msg = ''; rerender(); } }, 'Anlegen')
+        ]));
+      });
+      kids.push(missBox);
+    }
     if (d) {
       kids.push(h('div', { id: 'param-form', style: BOX }, [
         h('strong', null, d.create ? 'Neuer Rechenparameter' : 'Parameter bearbeiten (' + d.paramId + ')'),

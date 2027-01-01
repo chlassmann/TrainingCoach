@@ -56,7 +56,11 @@ var ParamCore = (function () {
     followup_max_polls: { type: 'int', label: 'Client: Folge-Job max. Abfragen', min: 1, max: 1000 },
     screenshot_poll_ms: { type: 'int', label: 'Client: Screenshot-Abfrage', min: 500, max: 60000, unit: 'ms' },
     screenshot_max_polls: { type: 'int', label: 'Client: Screenshot max. Abfragen', min: 1, max: 1000 },
-    outlook_enabled: { type: 'bool', label: 'Ausblick-Editor aktiv' }
+    outlook_enabled: { type: 'bool', label: 'Ausblick-Editor aktiv' },
+    'plan.lower_muscles': { type: 'json', label: 'Unterkörper-Muskelgruppen (Planung)' },
+    'plan.review_budget_ms': { type: 'int', label: 'Plan-Prüfung (KI): Zeitbudget', min: 1000, max: 120000, unit: 'ms' },
+    'plan.revision_budget_ms': { type: 'int', label: 'Plan-Überarbeitung (KI): Zeitbudget', min: 10000, max: 180000, unit: 'ms' },
+    safety_keywords: { type: 'json', label: 'Sicherheits-Schlüsselwörter (Schmerz/Warnzeichen)' }
   };
 
   /** @param {string} key @returns {boolean} true for keys of the Trigger page (shown there, not under "Erweitert") */
@@ -190,6 +194,88 @@ var ParamCore = (function () {
   // ---------------- RuleParams (TAB-28) ----------------
   var PARAM_STATUS = ['active', 'superseded'];
 
+  /**
+   * Complete catalogue of all RuleParams read by planning, validation, load, progression, time estimation,
+   * learning, and review rules. Every entry is visible in the Frontend ("Rechenparameter") so nothing stays hidden in code.
+   * @typedef {{label:string, unit:string, scope:string, defaultValue:number|null, description:string}} KnownParam
+   * @type {Record<string, KnownParam>}
+   */
+  var KNOWN_PARAMS = {
+    'corridor.target.min': { label: 'Wochenziel Sätze (Minimum)', unit: 'sets', scope: 'global', defaultValue: 12, description: 'Unteres Zielvolumen pro Muskelgruppe und Woche' },
+    'corridor.target.max': { label: 'Wochenziel Sätze (Maximum)', unit: 'sets', scope: 'global', defaultValue: 16, description: 'Oberes Zielvolumen pro Muskelgruppe und Woche' },
+    'corridor.ok.min': { label: 'Volumen-Korridor OK (Minimum)', unit: 'sets', scope: 'global', defaultValue: 10, description: 'Untergrenze des akzeptablen Wochenvolumens' },
+    'corridor.ok.max': { label: 'Volumen-Korridor OK (Maximum)', unit: 'sets', scope: 'global', defaultValue: 20, description: 'Obergrenze des akzeptablen Wochenvolumens' },
+    'session.group_cap': { label: 'Satzlimit je Muskelgruppe und Einheit', unit: 'sets', scope: 'global', defaultValue: 11, description: 'Maximale Sätze derselben Muskelgruppe in einer Einheit' },
+    'cap.week.calves': { label: 'Wochenlimit Waden', unit: 'sets', scope: 'global', defaultValue: 8, description: 'Spezifische Wochenobergrenze für Waden' },
+    'plan.max_sets': { label: 'Max. Sätze je Übung in der Planung', unit: 'sets', scope: 'global', defaultValue: 4, description: 'Verteilt weiteres Volumen auf andere Übungen' },
+    'plan.default_rep_min': { label: 'Standard-Wiederholungen (Min.)', unit: 'reps', scope: 'global', defaultValue: 8, description: 'Untere Wiederholungsgrenze für neu geplante Übungen' },
+    'plan.default_rep_max': { label: 'Standard-Wiederholungen (Max.)', unit: 'reps', scope: 'global', defaultValue: 12, description: 'Obere Wiederholungsgrenze für neu geplante Übungen' },
+    'plan.default_rest_sec': { label: 'Standard-Satzpause', unit: 'sec', scope: 'global', defaultValue: 120, description: 'Satzpause in Sekunden für neu geplante Übungen' },
+    'hard_set.max_rir': { label: 'Harter Satz: max. RIR', unit: 'rir', scope: 'global', defaultValue: 4, description: 'Ab diesem RIR-Wert zählt ein Satz noch als harter Satz' },
+    'indirect.weight': { label: 'Gewichtung indirekter Sätze', unit: 'ratio', scope: 'global', defaultValue: 0.5, description: 'Anteil indirekter Muskelsätze am Wochenvolumen' },
+    'weight.range.min': { label: 'Gewichtsbereich Minimum', unit: 'kg', scope: 'global', defaultValue: -100, description: 'Kleinster zulässiger Gewichtswert (negativ für Gegengewicht)' },
+    'weight.range.max': { label: 'Gewichtsbereich Maximum', unit: 'kg', scope: 'global', defaultValue: 500, description: 'Größter zulässiger Gewichtswert' },
+    'backoff.pct.default': { label: 'Back-off Faktor (Standard)', unit: 'ratio', scope: 'global', defaultValue: 0.88, description: 'Anteil am Top-Set-Gewicht für Back-off-Sätze' },
+    'backoff.pct.deviation': { label: 'Back-off Faktor (Abweichung)', unit: 'ratio', scope: 'global', defaultValue: 0.85, description: 'Abweichender Faktor bei geringerem Zielgewicht' },
+    'top.reps.min': { label: 'Top-Set Wiederholungen (Min.)', unit: 'reps', scope: 'global', defaultValue: 4, description: 'Untere Wiederholungsgrenze für Top-Sets' },
+    'top.reps.max': { label: 'Top-Set Wiederholungen (Max.)', unit: 'reps', scope: 'global', defaultValue: 6, description: 'Obere Wiederholungsgrenze für Top-Sets' },
+    'backoff.reps.min': { label: 'Back-off Wiederholungen (Min.)', unit: 'reps', scope: 'global', defaultValue: 8, description: 'Untere Wiederholungsgrenze für Back-offs' },
+    'backoff.reps.max': { label: 'Back-off Wiederholungen (Max.)', unit: 'reps', scope: 'global', defaultValue: 10, description: 'Obere Wiederholungsgrenze für Back-offs' },
+    'backoff.sets': { label: 'Anzahl Back-off-Sätze', unit: 'sets', scope: 'global', defaultValue: 2, description: 'Mindestanzahl Back-off-Sätze nach einem Top-Set' },
+    'rir.multi.min': { label: 'Ziel-RIR Mehrgelenk (Min.)', unit: 'rir', scope: 'global', defaultValue: 1, description: 'Unterer Ziel-RIR für Mehrgelenksübungen' },
+    'rir.multi.max': { label: 'Ziel-RIR Mehrgelenk (Max.)', unit: 'rir', scope: 'global', defaultValue: 2, description: 'Oberer Ziel-RIR für Mehrgelenksübungen' },
+    'loadcheck.rir_margin': { label: 'Last-Check: RIR-Toleranz', unit: 'rir', scope: 'global', defaultValue: 1, description: 'Erlaubte Abweichung vom Ziel-RIR beim Last-Check' },
+    'loadcheck.step_pct': { label: 'Last-Check: Schrittschwelle (%)', unit: '%', scope: 'global', defaultValue: 8, description: 'Abweichung in Prozent für Last-Check-Warnungen' },
+    'inc.assisted': { label: 'Steigerungsschritt assistiert', unit: 'kg', scope: 'global', defaultValue: 2.5, description: 'Gewichtsschritt bei assistierten Übungen' },
+    'inc.top.lower.min': { label: 'Top-Set-Steigerung Unterkörper (Min.)', unit: 'kg', scope: 'global', defaultValue: 2.5, description: 'Unterer Steigerungsschritt für Unterkörper-Top-Sets' },
+    'inc.top.lower.max': { label: 'Top-Set-Steigerung Unterkörper (Max.)', unit: 'kg', scope: 'global', defaultValue: 5, description: 'Oberer Steigerungsschritt für Unterkörper-Top-Sets' },
+    'inc.top.upper': { label: 'Top-Set-Steigerung Oberkörper', unit: 'kg', scope: 'global', defaultValue: 2.5, description: 'Steigerungsschritt für Oberkörper-Top-Sets' },
+    'plate.step.default': { label: 'Standard-Gewichtsstufe', unit: 'kg', scope: 'global', defaultValue: 2.5, description: 'Fallback-Stufe, wenn keine Übungsstufe gesetzt ist' },
+    'time.cap.weekday': { label: 'Zeitlimit Werktag', unit: 'min', scope: 'global', defaultValue: 60, description: 'Maximale Dauer einer Einheit unter der Woche' },
+    'time.cap.weekend': { label: 'Zeitlimit Wochenende', unit: 'min', scope: 'global', defaultValue: 75, description: 'Maximale Dauer einer Einheit am Wochenende' },
+    'time.util.min_ratio': { label: 'Mindest-Zeitauslastung', unit: 'ratio', scope: 'global', defaultValue: 0.85, description: 'Anteil des geplanten Zeitbudgets, der genutzt werden soll (0 = aus)' },
+    'est.multi.min': { label: 'Zeitschätzung: Mehrgelenk je Satz', unit: 'min', scope: 'global', defaultValue: 3.75, description: 'Geschätzte Minuten pro Mehrgelenks-Satz' },
+    'est.iso.min': { label: 'Zeitschätzung: Isolation je Satz', unit: 'min', scope: 'global', defaultValue: 2, description: 'Geschätzte Minuten pro Isolations-Satz' },
+    'est.superset_round.min': { label: 'Zeitschätzung: Supersatz-Runde', unit: 'min', scope: 'global', defaultValue: 3.75, description: 'Geschätzte Minuten pro Supersatz-Runde' },
+    'est.overhead.min': { label: 'Zeitschätzung: Aufwärmen/Wechsel', unit: 'min', scope: 'global', defaultValue: 8, description: 'Pauschaler Zeitanteil pro Einheit' },
+    'deload.load.pct': { label: 'Deload: Lastreduktion', unit: 'ratio', scope: 'global', defaultValue: 0.2, description: 'Anteilige Gewichtsreduktion im Deload (0,2 = 20 %)' },
+    'deload.reps.add.min': { label: 'Deload: Zusatz-Wdh. (Min.)', unit: 'reps', scope: 'global', defaultValue: 3, description: 'Mindestens zusätzliche Wiederholungen im Deload' },
+    'deload.reps.add.max': { label: 'Deload: Zusatz-Wdh. (Max.)', unit: 'reps', scope: 'global', defaultValue: 5, description: 'Maximal zusätzliche Wiederholungen im Deload' },
+    'deload.reps.cap': { label: 'Deload: Wiederholungs-Deckel', unit: 'reps', scope: 'global', defaultValue: 15, description: 'Maximale Zielwiederholungen im Deload' },
+    'deload.sleep_drop_min': { label: 'Deload-Signal: Schlafabfall', unit: 'min', scope: 'global', defaultValue: 30, description: 'Wochenschlaf-Rückgang gegenüber Vorwochen für Deload-Hinweis' },
+    'e1rm.max_reps_rir': { label: 'e1RM: max. Wdh. + RIR', unit: 'reps', scope: 'global', defaultValue: 6, description: 'Höchstsumme aus Wiederholungen und RIR für e1RM-Berechnung' },
+    'plateau.weeks': { label: 'Plateau-Fenster (Wochen)', unit: 'weeks', scope: 'global', defaultValue: 3, description: 'Anzahl Wochen ohne Fortschritt für Plateau-Erkennung' },
+    'plateau.tol_pct': { label: 'Plateau-Toleranz (%)', unit: '%', scope: 'global', defaultValue: 2, description: 'Prozentuale Toleranz für Stagnation' },
+    'week.replan.load_sets': { label: 'Umplanung: Satz-Abweichung', unit: 'sets', scope: 'global', defaultValue: 2, description: 'Ab dieser Abweichung zum Wochenplan wird umgeplant' },
+    'week.replan.time_min': { label: 'Umplanung: Zeit-Abweichung', unit: 'min', scope: 'global', defaultValue: 15, description: 'Ab dieser Minuten-Abweichung wird umgeplant' },
+    'learning.rpe_mod.sets': { label: 'RPE-Korrektur: Satz-Reduktion', unit: 'sets', scope: 'global', defaultValue: 1, description: 'Um wie viele Sätze bei anhaltend hoher RPE gesenkt wird (1–2)' },
+    'learning.rpe_mod.weeks': { label: 'RPE-Korrektur: Wochen in Folge', unit: 'weeks', scope: 'global', defaultValue: 3, description: 'Anzahl vollständiger Wochen über der Schwelle (2–6)' },
+    'learning.rpe_mod.threshold': { label: 'RPE-Korrektur: Schwelle', unit: 'rpe', scope: 'global', defaultValue: 9, description: 'Mittlere Session-RPE, ab der das Volumen gesenkt wird' },
+    'learning.rpe_mod.min_sessions': { label: 'RPE-Korrektur: Min. Einheiten/Woche', unit: 'sessions', scope: 'global', defaultValue: 2, description: 'Mindestanzahl beendeter Einheiten je Woche' },
+    'learning.runtime.calibration.min': { label: 'Laufzeit-Kalibrierung', unit: 'min', scope: 'global', defaultValue: null, description: 'Vom Lernsystem geschätzte Abweichung der Dauer (optional)' },
+    'nutrition.protein_g_per_kg.min': { label: 'Proteinziel (Min.)', unit: 'g/kg', scope: 'global', defaultValue: 1.6, description: 'Untergrenze der Protein-Empfehlung pro kg Körpergewicht' },
+    'nutrition.protein_g_per_kg.max': { label: 'Proteinziel (Max.)', unit: 'g/kg', scope: 'global', defaultValue: 2.2, description: 'Obergrenze der Protein-Empfehlung pro kg Körpergewicht' },
+    'nutrition.surplus_kcal.min': { label: 'Kalorienüberschuss (Min.)', unit: 'kcal', scope: 'global', defaultValue: 200, description: 'Untere Grenze des Überschuss-Evidenzbands' },
+    'nutrition.surplus_kcal.max': { label: 'Kalorienüberschuss (Max.)', unit: 'kcal', scope: 'global', defaultValue: 500, description: 'Obere Grenze des Überschuss-Evidenzbands' }
+  };
+
+  /**
+   * Known parameters that do not yet have an active row in RuleParams.
+   * @param {Array<{Param_ID?:any, Status?:any}>} items
+   * @returns {Array<{paramId:string, label:string, unit:string, scope:string, defaultValue:number|null, description:string}>}
+   */
+  function missingParams(items) {
+    /** @type {Record<string,boolean>} */ var active = Object.create(null);
+    (items || []).forEach(function (it) {
+      var id = str(it && it.Param_ID);
+      if (id && str(it && it.Status) !== 'superseded') active[id] = true;
+    });
+    return Object.keys(KNOWN_PARAMS).filter(function (id) { return !active[id]; }).map(function (id) {
+      var k = KNOWN_PARAMS[id];
+      return { paramId: id, label: k.label, unit: k.unit, scope: k.scope, defaultValue: k.defaultValue, description: k.description };
+    });
+  }
+
   /** @param {any} v @returns {string} */
   function str(v) { return String(v == null ? '' : v).trim(); }
   /** @param {string} nowIso @returns {string} YYYY-MM-DD */
@@ -212,11 +298,11 @@ var ParamCore = (function () {
     if (!/^[A-Za-z0-9_.:-]{1,40}$/.test(scope)) return fail('Geltungsbereich: 1–40 Zeichen aus Buchstaben, Ziffern, _ . : -.');
     if (dateLike(req.value)) return fail('Wert: Datumswerte sind nicht zulässig (nur Zahl).');
     var vs = str(req.value).replace(',', '.');
-    if (!/^\d+(\.\d+)?$/.test(vs) || !isFinite(Number(vs)) || Number(vs) > 1e6) return fail('Wert: Zahl zwischen 0 und 1.000.000 (z. B. 2,5).');
+    if (!/^-?\d+(\.\d+)?$/.test(vs) || !isFinite(Number(vs)) || Math.abs(Number(vs)) > 1e6) return fail('Wert: Zahl zwischen -1.000.000 und 1.000.000 (z. B. 2,5).');
     var unit = str(req.unit);
     if (!unit || unit.length > 20 || badText(unit) || /^[=+\-@]/.test(unit)) return fail('Einheit: 1–20 Zeichen, nicht mit = + - @ beginnend.');
     var principleId = str(req.principleId);
-    if (!/^[A-Za-z0-9_.-]{1,40}$/.test(principleId)) return fail('Prinzip-ID: 1–40 Zeichen aus Buchstaben, Ziffern, _ . -.');
+    if (principleId && !/^[A-Za-z0-9_.-]{1,40}$/.test(principleId)) return fail('Prinzip-ID: 1–40 Zeichen aus Buchstaben, Ziffern, _ . - (oder leer lassen).');
     var status = req.status == null || str(req.status) === '' ? 'active' : str(req.status);
     if (PARAM_STATUS.indexOf(status) < 0) return fail('Status muss active oder superseded sein.');
     var validFrom = req.validFrom == null || str(req.validFrom) === '' ? dayOf(nowIso) : str(req.validFrom);
@@ -322,7 +408,8 @@ var ParamCore = (function () {
   }
 
   return {
-    CONFIG_TYPES: CONFIG_TYPES, KNOWN_CONFIG: KNOWN_CONFIG, PARAM_STATUS: PARAM_STATUS, isTriggerKey: isTriggerKey, isKnownKey: isKnownKey,
+    CONFIG_TYPES: CONFIG_TYPES, KNOWN_CONFIG: KNOWN_CONFIG, KNOWN_PARAMS: KNOWN_PARAMS, PARAM_STATUS: PARAM_STATUS, isTriggerKey: isTriggerKey, isKnownKey: isKnownKey,
+    missingParams: missingParams,
     validateConfigValue: validateConfigValue, validateConfigSave: validateConfigSave, configCatalog: configCatalog,
     validateParamSave: validateParamSave, validatePrincipleSave: validatePrincipleSave, evidenceValue: evidenceValue
   };

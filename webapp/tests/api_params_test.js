@@ -139,6 +139,8 @@ test('saveRuleParam: update in place (Rev+1) and add; list returns rev and princ
   assert.strictEqual(h.rows('ChangeLog')[1].Action, 'create'); assert.strictEqual(h.rows('ChangeLog')[0].Entity, 'rule_param');
   const list = h.call('api_listRuleParams', []);
   assert.strictEqual(list.data.items.length, 2); assert.strictEqual(list.data.items[0].rev, 3); assert.strictEqual(JSON.stringify(list.data.principleIds), '["P1"]');
+  assert.ok(list.data.knownParams && list.data.knownParams['time.util.min_ratio']);
+  assert.ok(Array.isArray(list.data.missingParams) && list.data.missingParams.some((/** @type {any} */ m) => m.paramId === 'time.util.min_ratio'));
 });
 
 test('saveRuleParam: stale rev, date-like value and duplicate create are refused without writes', () => {

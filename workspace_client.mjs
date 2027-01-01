@@ -104,6 +104,7 @@ const state = {
   workspace: null, // { tabCount, totalRows, sourceSheetTitle, lastSyncedAt }
   appBooted: false,
   setupOpen: false,
+  workspaceError: '',
   dbMenuOpen: false,
   importModalOpen: false,
   importBusy: false,
@@ -696,20 +697,61 @@ async function handleSignOut() {
   state.importModalOpen = false;
   state.driveImportModalOpen = false;
   state.setupOpen = false;
+  state.workspaceError = '';
   state.confirmDialog = null;
   state.authNotice = 'Du wurdest abgemeldet.';
   renderHeaderControl();
   renderOverlay();
 }
 
+function describeWorkspaceError(err) {
+  const raw = String(err && err.message ? err.message : err || '');
+  if (/quota exceeded|resource-exhausted|free daily/i.test(raw)) {
+    return 'Das tägliche Firestore-Lesekontingent ist ausgeschöpft. Es wird täglich um Mitternacht (Pacific Time, ca. 9:00 Uhr MEZ) zurückgesetzt.';
+  }
+  if (/offline|failed to fetch|unavailable|network/i.test(raw)) {
+    return 'Firestore ist momentan nicht erreichbar (Netzwerk/Offline). Bitte Verbindung prüfen und erneut versuchen.';
+  }
+  if (/permission-denied|insufficient permissions|403/i.test(raw)) {
+    return 'Zugriff auf Firestore verweigert. Bitte E-Mail-Verifizierung und Anmeldung prüfen.';
+  }
+  return 'Der Firestore-Status konnte vorübergehend nicht geladen werden. Deine Daten bleiben unverändert – bitte erneut versuchen.';
+}
+
 async function afterSignedIn(user) {
   state.isCheckingAuth = true;
+  state.workspaceError = '';
+  state.setupOpen = false;
   renderOverlay();
   try {
-    const summary = await loadFirestoreWorkspaceSummary(user.uid);
+    let summary = null;
+    try {
+      summary = await loadFirestoreWorkspaceSummary(user.uid);
+    } catch (directErr) {
+      // Fallback to server cache (/api/db/status costs 0 Firestore reads when warm) before failing.
+      try {
+        const status = await apiFetch('/api/db/status', { method: 'GET', skipAuthLogout: true });
+        if (status && status.initialized) {
+          summary = {
+            tabCount: Number(status.tabCount || 0),
+            totalRows: typeof status.totalRows === 'number' ? status.totalRows : null,
+            sourceSheetId: String(status.workspace?.sourceSheetId || ''),
+            sourceSheetTitle: String(status.workspace?.sourceSheetTitle || ''),
+            lastSyncedAt: status.syncedAt || new Date().toISOString(),
+          };
+        } else if (status && status.initialized === false) {
+          summary = null;
+        } else {
+          throw directErr;
+        }
+      } catch {
+        throw directErr;
+      }
+    }
     if (summary && summary.tabCount > 0) {
       state.workspace = summary;
       state.setupOpen = false;
+      state.workspaceError = '';
       state.isCheckingAuth = false;
       bootOrRefreshApp(false);
       renderHeaderControl();
@@ -718,13 +760,15 @@ async function afterSignedIn(user) {
     }
     state.workspace = null;
     state.setupOpen = true;
+    state.workspaceError = '';
     state.isCheckingAuth = false;
     renderOverlay();
   } catch (err) {
     console.error('Workspace check failed:', err);
     state.isCheckingAuth = false;
-    state.setupOpen = true;
-    state.importNotice = 'Firestore-Status konnte nicht geladen werden. Bitte erneut versuchen.';
+    // Never show the "empty database / create new" screen when reading the status failed.
+    state.setupOpen = false;
+    state.workspaceError = describeWorkspaceError(err);
     renderOverlay();
   }
 }
@@ -1462,7 +1506,11 @@ function renderOverlay() {
   if (existing) existing.remove();
 
   const shouldGate =
-    state.isCheckingAuth || state.needsAuth || (!state.workspace && !state.importModalOpen) || state.setupOpen;
+    state.isCheckingAuth ||
+    state.needsAuth ||
+    Boolean(state.workspaceError) ||
+    (!state.workspace && !state.importModalOpen) ||
+    state.setupOpen;
   document.body.classList.toggle('ws-gated', shouldGate);
   renderHeaderControl();
 
@@ -1667,6 +1715,36 @@ function renderOverlay() {
             },
             'Zurück'
           )
+        )
+      )
+    );
+  } else if (state.workspaceError && !state.workspace) {
+    backdrop.appendChild(
+      el(
+        'div',
+        { className: 'ws-card' },
+        el('div', { className: 'ws-kicker' }, `Angemeldet als ${state.user?.email || ''}`),
+        el('h1', { className: 'ws-title' }, 'Firestore-Status nicht erreichbar'),
+        el('div', { className: 'ws-notice err' }, state.workspaceError),
+        el(
+          'div',
+          { className: 'ws-actions' },
+          el(
+            'button',
+            {
+              type: 'button',
+              className: 'primary',
+              onClick: () => {
+                if (state.user) afterSignedIn(state.user);
+              },
+            },
+            'Erneut versuchen'
+          )
+        ),
+        el(
+          'div',
+          { className: 'ws-actions-row' },
+          el('button', { type: 'button', onClick: handleSignOut }, 'Abmelden')
         )
       )
     );
@@ -2092,9 +2170,10 @@ function startAuthWatcher() {
   onAuthStateChanged(auth, (user) => {
     if (isSigningIn) return;
     if (user) {
+      const sameLoadedUser = state.user?.uid === user.uid && state.workspace && state.appBooted && !state.workspaceError;
       state.user = user;
       state.needsAuth = false;
-      afterSignedIn(user);
+      if (!sameLoadedUser) afterSignedIn(user);
     } else {
       sheetImportAccessToken = null;
       state.user = null;

@@ -88,7 +88,7 @@ function planDay(input, ruleParams = params) {
 }
 
 // The weekly input is explicit OutlookDays data, and exercises are concrete catalogue selections.
-test('planWeek plans OutlookDays as concrete catalogue exercises, uniquely within the Fri-Thu week', () => {
+test('planWeek plans OutlookDays as concrete catalogue exercises, unique within each day (cross-day repeats allowed)', () => {
   const input = catalogueInput(['EX_chest_press', 'EX_chest_db', 'EX_back_row', 'EX_biceps_curl']);
   input.weekPlan = [day('2026-12-28'), day('2026-12-30')];
   const result = planWeek(input);
@@ -97,7 +97,10 @@ test('planWeek plans OutlookDays as concrete catalogue exercises, uniquely withi
   const ids = result.days.flatMap((d) => d.exercises.map((/** @type {any} */ e) => e.exerciseId));
   assert.ok(ids.length > 0);
   assert.ok(ids.every((id) => input.exercises.some((/** @type {any} */ e) => e.Exercise_ID === id)));
-  assert.strictEqual(new Set(ids).size, ids.length, 'an exercise is planned on at most one day');
+  result.days.forEach((d) => {
+    const dayIds = d.exercises.map((/** @type {any} */ e) => e.exerciseId);
+    assert.strictEqual(new Set(dayIds).size, dayIds.length, 'no duplicate exercise within the same day');
+  });
   assert.ok(result.days.every((d) => Array.isArray(d.exercises) && Number.isFinite(d.estMin)));
 });
 
@@ -147,14 +150,51 @@ test('time fit proposes supersets before positive-saving cuts and applies only a
   assert.ok(accepted.proposals.filter((p) => p.kind === 'superset' || p.kind === 'time_cut').every((p) => p.applied));
 });
 
-test('Calf Raise and Leg Press remain paired as a superset', () => {
-  const result = planDay(frozenInput([
+test('Calf Raise and Leg Press pair only when the pairing Preference is active', () => {
+  const pairingPref = { Rule_ID: 'PREF_calf_legpress', Priority: 'soft', Scope_Type: 'superset', Scope_Value: '', Rule_Type: 'pairing', Rule_Json: { pair: ['calf raise', 'leg press'] }, Active: true };
+  const paired = planDay(frozenInput([
     { exerciseId: 'EX_leg_press', sets: 3 }, { exerciseId: 'EX_calf_raise', sets: 3 }
-  ]), params);
-  const superset = result.plan.exercises.find((e) => e.kind === 'superset');
+  ], { prefs: [pairingPref] }), params);
+  const superset = paired.plan.exercises.find((e) => e.kind === 'superset');
   assert.ok(superset);
   assert.deepStrictEqual(superset.parts.map((/** @type {any} */ p) => p.exerciseId).sort(), ['EX_calf_raise', 'EX_leg_press']);
   assert.strictEqual(superset.rounds.length, 3);
+  const inactive = planDay(frozenInput([
+    { exerciseId: 'EX_leg_press', sets: 3 }, { exerciseId: 'EX_calf_raise', sets: 3 }
+  ], { prefs: [{ ...pairingPref, Active: false }] }), params);
+  assert.ok(inactive.plan.exercises.every((e) => e.kind === 'single'), 'deactivated pairing preference stops pairing');
+});
+
+test('Gyms.Quirks blocks supersets dynamically by exercise name without hardcoded names', () => {
+  const quirkGyms = [{ Gym_ID: GYM, Equipment_Class: 'full', Has_Rack: true, Quirks: 'Biceps Curl nicht im Supersatz' }];
+  const res = planDay(frozenInput([
+    { exerciseId: 'EX_biceps_curl', sets: 3, supersetGroup: 'A' }, { exerciseId: 'EX_lateral_raise', sets: 3, supersetGroup: 'A' }
+  ], { gyms: quirkGyms }), params);
+  assert.ok(res.plan.exercises.every((e) => e.kind === 'single'));
+  assert.ok(res.warnings.some((w) => w.code === 'superset_dissolved'));
+});
+
+test('backoff.sets = 2 is honored without clamping to 3', () => {
+  const p2 = { ...params, 'backoff.sets': 2 };
+  const res = planDay(frozenInput([{ exerciseId: 'EX_chest_press', sets: 3, structure: 'topset_backoff', repMin: 4, repMax: 6 }]), p2);
+  const top = res.plan.exercises.find((e) => e.exerciseId === 'EX_chest_press');
+  assert.ok(top && top.topSet);
+  assert.deepStrictEqual(top.sets.map((/** @type {any} */ s) => s.role), ['top', 'backoff', 'backoff']);
+});
+
+test('planWeek Pass 2 fills session time when time.util.min_ratio is set, and stays off when 0 or omitted', () => {
+  const input = catalogueInput(['EX_quad_a', 'EX_quad_b', 'EX_quad_c'], {
+    date: '2026-12-28', coreGroups: ['Quads'], weekPlan: [day('2026-12-28', 60)]
+  });
+  const baseParams = { ...params, 'corridor.target.min': 4, 'corridor.target.max': 12, 'corridor.ok.min': 4, 'corridor.ok.max': 12, 'session.group_cap': 12, 'plan.max_sets': 4 };
+  const off = planWeek(input, baseParams);
+  const zero = planWeek(input, { ...baseParams, 'time.util.min_ratio': 0 });
+  const util = planWeek(input, { ...baseParams, 'time.util.min_ratio': 0.85 });
+  assert.strictEqual(off.weekAfter.Quads, 4);
+  assert.strictEqual(zero.weekAfter.Quads, 4);
+  assert.ok(util.weekAfter.Quads > 4, 'Pass 2 adds volume toward session time budget');
+  assert.ok(util.days[0].exercises.every((/** @type {any} */ e) => e.sets <= 4), 'plan.max_sets respected');
+  assert.ok(util.warnings.some((w) => w.code === 'session_under_time'), 'reports session_under_time when caps prevent reaching 85%');
 });
 
 test('hard no_superset preference dissolves a frozen pairing', () => {

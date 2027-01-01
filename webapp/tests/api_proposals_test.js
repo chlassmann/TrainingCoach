@@ -200,18 +200,22 @@ test('daily proposal acceptance rejects sessions over the scheduled time budget'
   assert.strictEqual(h.rows('WeekPlan').length, 0);
 });
 
-test('daily proposal rejects an exercise already logged via a typed alias', () => {
+test('daily proposal accepts an exercise already logged on another day via a typed alias', () => {
   const payload = { sessions: [{ date: '2026-11-28', gym: 'G', rows: [{ exercise_id: 'EX_1', sets: 2 }] }] };
   const h = harness([prop('PR_DAY', payload, { Kind: 'daily_plan' })]);
   /** @param {string} tab @param {any} row */
   const seed = (tab, row) => h.sheets[tab].data.push(headerOf(tab).map((name) => row[name] || ''));
-  seed('Exercises', { Exercise_ID: 'EX_1', Mapping_Status: 'mapped' });
+  seed('Exercises', { Exercise_ID: 'EX_1', Name_Canonical: 'EX_1', Name_DE: 'Bench', Mapping_Status: 'mapped', Equipment_Type: 'barbell' });
   seed('ExerciseAlias', { Alias_Norm: 'bench', Exercise_ID: 'EX_1' });
+  seed('Gyms', { Gym_ID: 'G', Name: 'Gym', Equipment_Class: 'full', Has_Rack: 'TRUE', Active: 'TRUE', Rev: 1 });
+  seed('OutlookDays', { Date: '2026-11-28', Training: 'yes', Gym_ID: 'G', Time_Budget_Min: 60 });
+  [['time.cap.weekday', 60], ['time.cap.weekend', 75], ['est.multi.min', 3.75],
+    ['est.iso.min', 2], ['est.superset_round.min', 3.75], ['est.overhead.min', 8]]
+    .forEach(([Param_ID, Value]) => seed('RuleParams', { Param_ID, Scope: 'global', Value, Status: 'active' }));
   seed('Sets', { Set_ID: 'S1', Date: '2026-11-27', Exercise_Typed: 'Bench', Status: 'done' });
   const result = h.call('PR_DAY', 'accept', 1);
-  assert.strictEqual(result.ok, false);
-  assert.strictEqual(result.err.code, 'CONFLICT');
-  assert.strictEqual(h.rows('WeekPlan').length, 0);
+  assert.strictEqual(result.ok, true, JSON.stringify(result.err));
+  assert.strictEqual(h.rows('WeekPlan').length, 1);
 });
 
 test('stale Rev: STALE_REV envelope, nothing written; unknown id NOT_FOUND; busy lock is retryable', () => {

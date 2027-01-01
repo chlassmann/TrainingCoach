@@ -98,9 +98,12 @@ const hashOf = (/** @type {string} */ out) => (/RULES_HASH=([0-9a-f]{64})/.exec(
     const html = fs.readFileSync(path.join(ROOT, 'client/Index.html'), 'utf8');
     assert.ok(/button\[aria-pressed="true"\]\s*\{[^}]*background/.test(html), 'no CSS for button[aria-pressed="true"]');
   });
-  await test('review(3,6): tab bar hides while a session runs (it would cover the runner sheet); onError always sets a visible message', () => {
+  await test('burger menu stays closed by default (even while running) and opens on demand above runner sheets; onError always sets a visible message', () => {
     const html = fs.readFileSync(path.join(ROOT, 'client/Index.html'), 'utf8');
-    assert.ok(/body\.running\s+#flow-nav\s*\{[^}]*display:\s*none/.test(html), 'body.running hides #flow-nav');
+    assert.ok(/#flow-nav\s*\{[^}]*display:\s*none/.test(html), '#flow-nav is closed by default');
+    assert.ok(/body\.menu-open\s+#flow-nav\s*\{[^}]*display:\s*grid/.test(html), '#flow-nav opens with body.menu-open');
+    assert.ok(!/body\.running\s+#flow-menu-btn/.test(html), 'burger button stays accessible while a session runs');
+    assert.ok(!/body\.running\s+#flow-nav/.test(html), '#flow-nav is not blocked while a session runs');
     assert.ok(/onError:\s*function\s*\(e\)\s*\{[^}]*textContent/.test(html), 'onError sets the status text');
   });
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

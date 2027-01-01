@@ -46,6 +46,38 @@ test('musclesOf: swap alternatives share a PRIMARY muscle group with the replace
   assert.strictEqual(P.filterExercises(c, { type: 'push', musclesOf: 'EX_nope' }).length, 4);
 });
 
+test('swap picker helpers: muscleOptions, manufacturerOptions, exerciseDefaults, explicit muscle/manufacturer/q filters, registerLocal', () => {
+  const c = {
+    gyms: [{ gymId: 'GYM_a', name: 'Alpha' }],
+    muscles: ['Back', 'Chest', 'Quads'],
+    manufacturers: ['gym80', 'Matrix', 'Technogym'],
+    devices: { GYM_a: [{ equipmentId: 'EQ1', manufacturer: 'gym80', label: 'gym80 Chest Press' }, { equipmentId: 'EQ2', manufacturer: 'Matrix', label: 'Matrix Press' }] },
+    exercises: [
+      { exerciseId: 'EX_cp_g80', name: 'Chest Press', primaryMuscles: ['Chest'], availableAt: { GYM_a: true }, deviceAt: { GYM_a: 'gym80 Chest Press' }, manufacturersAt: { GYM_a: ['gym80'] } },
+      { exerciseId: 'EX_cp_mx', name: 'Incline Press', primaryMuscles: ['Chest'], availableAt: { GYM_a: true }, deviceAt: { GYM_a: 'Matrix Press' }, manufacturersAt: { GYM_a: ['Matrix'] } },
+      { exerciseId: 'EX_row', name: 'Row', primaryMuscles: ['Back'], availableAt: { GYM_a: true }, deviceAt: { GYM_a: 'gym80 Row' }, manufacturersAt: { GYM_a: ['gym80'] } },
+      { exerciseId: 'EX_sq', name: 'Squat', primaryMuscles: ['Quads'], availableAt: { GYM_a: false }, deviceAt: { GYM_b: 'Technogym Squat' }, manufacturersAt: { GYM_b: ['Technogym'] } }
+    ]
+  };
+  assert.deepStrictEqual(P.muscleOptions(c), ['Back', 'Chest', 'Quads']);
+  assert.deepStrictEqual(P.manufacturerOptions(c, 'GYM_a', false), ['gym80', 'Matrix']);
+  assert.deepStrictEqual(P.manufacturerOptions(c, 'GYM_a', true), ['gym80', 'Matrix', 'Technogym']);
+  assert.deepStrictEqual(P.exerciseDefaults(c, 'EX_cp_g80', 'GYM_a'), { muscle: 'Chest', manufacturer: 'gym80' });
+  // Explicit muscle + manufacturer + excludeId
+  assert.deepStrictEqual(P.filterExercises(c, { gym: 'GYM_a', muscle: 'Chest', manufacturer: 'Matrix', excludeId: 'EX_cp_g80' }).map((x) => x.exerciseId), ['EX_cp_mx']);
+  // Free text hits manufacturer and muscle
+  assert.deepStrictEqual(P.filterExercises(c, { gym: 'GYM_a', q: 'matrix incline' }).map((x) => x.exerciseId), ['EX_cp_mx']);
+  assert.deepStrictEqual(P.filterExercises(c, { gym: 'GYM_a', q: 'back' }).map((x) => x.exerciseId), ['EX_row']);
+  // registerLocal adds a freshly created exercise into the cached catalog
+  P.reset(JSON.parse(JSON.stringify(c)));
+  P.registerLocal({ exerciseId: 'EX_new1', name: 'Converging Fly', primaryMuscles: ['Chest'], gym: 'GYM_a', manufacturer: 'Life Fitness' });
+  const added = P.filterExercises(P.get(), { gym: 'GYM_a', muscle: 'Chest', q: 'converging' });
+  assert.strictEqual(added.length, 1);
+  assert.strictEqual(added[0].exerciseId, 'EX_new1');
+  assert.ok(P.manufacturerOptions(P.get(), 'GYM_a', false).includes('Life Fitness'));
+  P.reset(null);
+});
+
 
 // ---------- E-9 Wave 2: device picker helpers (gym device pages in screens.js reuse these) ----------
 
@@ -254,7 +286,7 @@ test('offline picker ignores the previous split-bearing catalogue cache', async 
   /** @type {string[]} */ const seen = [];
   const result = await P.load({ lsGet: (/** @type {string} */ k) => { seen.push(k); return k === 'tc.formcatalog.v2' ? old : null; } });
   assert.strictEqual(result, null);
-  assert.deepStrictEqual(seen, ['tc.formcatalog.v3']);
+  assert.deepStrictEqual(seen, ['tc.formcatalog.v4']);
   P.reset(null);
 });
 test('catalogue load failure: cached for 60 s (no refetch), error exposed for the form, retry afterwards, success clears it', async () => {
@@ -316,12 +348,14 @@ test('B7/B8: offline retro entry of an exercise already done in that week is bui
   assert.deepStrictEqual(boot.weekExerciseDates.EX_lat, ['2026-11-04', '2026-11-10']);
   assert.deepStrictEqual(/** @type {any} */ (S.__test.retroPrepare(f, '2026-11-12', null, () => 0.5)).weekRepeats, [], 'no history known: no warning');
 });
-test('runner moveExercise: only exercises without logged sets move (they may pass a started neighbour); the open tab follows', () => {
+test('runner moveExercise: any exercise (including started ones) can move; the open tab follows', () => {
   /** @type {any} */ (globalThis).TcPicker = P; const R = require('../client/runner.js');
   const mk = (/** @type {string} */ n, /** @type {string[]} */ rows) => ({ name: n, rows: rows.map((s, i) => ({ no: i + 1, status: s })) });
   /** @type {any} */ const st = { cur: 1, exercises: [mk('A', ['pending']), mk('B', ['pending']), mk('C', ['done', 'pending']), mk('D', ['pending'])] };
-  assert.strictEqual(R.logic.moveExercise(st, 2, -1), false, 'C has a done set');
-  assert.strictEqual(R.logic.moveExercise(st, 2, 1), false, 'started C never moves');
+  assert.strictEqual(R.logic.moveExercise(st, 2, -1), true, 'started C can move earlier');
+  assert.deepStrictEqual(st.exercises.map((/** @type {any} */ e) => e.name), ['A', 'C', 'B', 'D']); assert.strictEqual(st.cur, 2, 'cur follows B');
+  assert.strictEqual(R.logic.moveExercise(st, 1, 1), true, 'started C can move later');
+  assert.deepStrictEqual(st.exercises.map((/** @type {any} */ e) => e.name), ['A', 'B', 'C', 'D']); assert.strictEqual(st.cur, 1, 'cur follows B back');
   assert.strictEqual(R.logic.moveExercise(st, 1, -1), true);
   assert.deepStrictEqual(st.exercises.map((/** @type {any} */ e) => e.name), ['B', 'A', 'C', 'D']); assert.strictEqual(st.cur, 0, 'cur follows the moved exercise');
   delete /** @type {any} */ (globalThis).TcPicker;

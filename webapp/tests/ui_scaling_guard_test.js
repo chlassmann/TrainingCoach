@@ -18,7 +18,8 @@ const rule = html.split('\n').find((l) => l.includes('.tc-version-value'));
 assert.ok(rule && !/!important/.test(rule), 'tc-version-value rule must not use !important: ' + rule);
 assert.ok(screens.includes("class: 'tc-version-value'"), 'Einstellungen rows must use the scoped class');
 assert.ok(!screens.includes('text-align:right;word-break:break-all'), 'destructive word-break:break-all back in an inline style');
-assert.ok(/body\.running #flow-nav \{ display: none; \}/.test(html), 'runner must own the screen: bottom nav stays hidden while running');
+assert.ok(/#flow-nav\s*\{[^}]*display:\s*none/.test(html) && /body\.menu-open #flow-nav\s*\{\s*display:\s*grid;\s*\}/.test(html), 'burger menu stays closed by default and opens via body.menu-open');
+assert.ok(!/body\.running #flow-nav/.test(html), 'burger menu must stay reachable while running');
 assert.ok(screens.includes('Für die Visualisierung sind noch keine auswertbaren Satzdaten verfügbar.'), 'trend empty-state note missing in screens.js');
 // P-scroll: the Wochenplan popup and every bottom sheet must scroll on overflow (overlay fallback + capped inner sheet)
 assert.ok(/position:fixed;inset:0;[^']*overflow-y:auto/.test(screens), 'Wochenplan overlay must scroll on overflow (overflow-y:auto on the fixed overlay)');
@@ -39,7 +40,7 @@ assert.ok(/html\[data-buttons="big"\]/.test(html), 'button-size rule (data-butto
 for (const line of html.split(/\r?\n/)) {
   if (/data-theme|data-size|data-buttons/.test(line)) assert.ok(!/!important/.test(line), 'no !important in the display rules (E-8 guardrail): ' + line.trim());
 }
-assert.ok(/body\.running #flow-nav/.test(html), 'nav-stays-hidden rule still present (asserted above)');
+assert.ok(/body\.running #status \{ display: none; \}/.test(html), 'status header stays hidden while running (D17)');
 
 // the theme must be the single source of truth: client modules must not hardcode the light palette inline
 // (that is what made text unreadable in dark mode and blocked the font/button switches), runner must not inject its own :root

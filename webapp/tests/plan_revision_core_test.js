@@ -217,10 +217,12 @@ test('inputFromDraft: AG-02 rows replace one frozen day while runner structure s
   assert.strictEqual(days.find((/** @type {any} */ d) => d.date === '2026-12-20').exercises[0].exerciseId, 'EX_other');
   assert.strictEqual(out.input.rules, base.rules);
   assert.strictEqual(base.frozenWeek.days[0].exercises[0].sets, 4);
-  assert.strictEqual(PlanRevisionCore.inputFromDraft(draft, Object.assign({}, base, { weekExerciseDates: { EX_bench: ['2026-12-18'] } }), current).ok, false);
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(draft, Object.assign({}, base, { weekExerciseDates: { EX_bench: ['2026-12-18'] } }), current).ok, true);
   assert.strictEqual(PlanRevisionCore.inputFromDraft(draft, Object.assign({}, base, { weekExerciseDates: { EX_bench: ['2026-12-17'] } }), current).ok, true);
-  const conflict = JSON.parse(JSON.stringify(draft)); conflict.sessions[0].rows[0].exercise_id = 'EX_other';
-  assert.strictEqual(PlanRevisionCore.inputFromDraft(conflict, base, current).ok, false);
+  const crossDay = JSON.parse(JSON.stringify(draft)); crossDay.sessions[0].rows[0].exercise_id = 'EX_other';
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(crossDay, base, current).ok, true);
+  const sameDayDup = JSON.parse(JSON.stringify(draft)); sameDayDup.sessions[0].rows.push({ exercise_id: 'EX_bench', sets: 2 });
+  assert.strictEqual(PlanRevisionCore.inputFromDraft(sameDayDup, base, current).ok, false);
 });
 
 test('B5: a draft typed Other against the derived type Upper is accepted and keeps the derived type; the date and gym checks stay', () => {

@@ -114,7 +114,12 @@ function ApiLlm_call_(req) {
   if (out.warnings && out.warnings.length) Api_log_('WARN', 'llm_timeout_default', out.warnings.join(' | ').slice(0, 300), { task: req.task }); /* P1-2: a blank route Timeout_s was defaulted — fix the ModelRouting cell or set llm_timeout_default_s */
   var rejected = out.usageRows.filter(function (u) { return u.Cost_Source === 'price_table_header_rejected'; }).length;
   if (rejected) Api_log_('WARN', 'llm_cost_header', 'proxy cost header rejected, token estimate used', { task: req.task, rows: rejected }); // metadata only
-  if (!out.result.ok && out.result.code !== 'NO_ROUTE') Api_log_(out.result.code === 'BUDGET' || out.result.code === 'NOT_CONFIGURED' ? 'WARN' : 'ERROR', 'llm_' + req.task, 'call failed ' + out.result.code + (out.result.status ? ' (HTTP ' + out.result.status + (out.result.reason ? ': ' + out.result.reason : '') + ')' : ''), { task: req.task, rows: out.usageRows.length, status: out.result.status, reason: out.result.reason }); // metadata only
+  if (!out.result.ok && out.result.code !== 'NO_ROUTE') {
+    var lastModel = out.usageRows.length ? String(out.usageRows[out.usageRows.length - 1].Model || '') : '';
+    var latencyMs = typeof out.result.latencyMs === 'number' ? Math.round(out.result.latencyMs) : undefined;
+    var detail = out.result.status ? ' (HTTP ' + out.result.status + (out.result.reason ? ': ' + out.result.reason : '') + ')' : (out.result.code === 'TIMEOUT' && latencyMs !== undefined ? ' (' + Math.round(latencyMs / 1000) + ' s)' : '');
+    Api_log_(out.result.code === 'BUDGET' || out.result.code === 'NOT_CONFIGURED' ? 'WARN' : 'ERROR', 'llm_' + req.task, 'call failed ' + out.result.code + detail, { task: req.task, rows: out.usageRows.length, status: out.result.status, reason: out.result.reason, latencyMs: latencyMs, model: lastModel || undefined }); // metadata only
+  }
   return out.result;
 }
 
@@ -150,10 +155,13 @@ function ApiLlm_run_(cfg, routing, spend, req, fetchFn) {
   );
 }
 
-/** UrlFetch has no timeout option: the proxy enforces payload.timeout (spikes.md MIG-02); a direct Gemini call has NO enforced timeout (UrlFetch's own limit applies), the job deadline D83 still bounds the next call. @returns {{status:number, headers?:Object, body?:string, error?:string}} */
+/** Passes timeout (ms) to the HTTP bridge (matching Api_research.gs) when LlmCore supplies f.timeoutS, so a hanging direct Gemini call aborts at its route/budget timeout instead of blocking for the 120 s bridge default and starving retries/fallbacks. @returns {{status:number, headers?:Object, body?:string, error?:string}} */
 function ApiLlm_fetch_(url, f) {
   try {
-    var r = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', headers: f.headers, payload: JSON.stringify(f.payload), muteHttpExceptions: true });
+    var opts = { method: 'post', contentType: 'application/json', headers: f.headers, payload: JSON.stringify(f.payload), muteHttpExceptions: true };
+    var ts = f && f.timeoutS;
+    if (typeof ts === 'number' && isFinite(ts) && ts > 0) opts.timeout = Math.max(1000, Math.round(ts * 1000));
+    var r = UrlFetchApp.fetch(url, opts);
     return { status: r.getResponseCode(), headers: r.getAllHeaders(), body: r.getContentText() };
   } catch (e) {
     return { status: 0, error: /timed? ?out|timeout/i.test(String(e)) ? 'timeout' : 'network', message: String(e) };

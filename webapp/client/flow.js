@@ -778,6 +778,7 @@ var TcFlow = (function () {
       }
       var mb = $('flow-menu-btn'); if (mb && mb.addEventListener) mb.addEventListener('click', function () { setMenu(!menuOpen, false); });
       var bd = $('flow-backdrop'); if (bd && bd.addEventListener) bd.addEventListener('click', function () { setMenu(false, true); });
+      if (doc && typeof doc.addEventListener === 'function') doc.addEventListener('keydown', function (/** @type {any} */ ev) { if (menuOpen && ev && ev.key === 'Escape') { if (typeof ev.preventDefault === 'function') ev.preventDefault(); setMenu(false, true); } });
       var back = $('flow-back'); if (back) back.addEventListener('click', backToBefore);
       var r = ctx.runner && ctx.runner(); if (r && r.isActive && r.isActive()) { running = true; stage = 'run'; if (r.rerender) r.rerender(); } else if (r && r.isPaused && r.isPaused()) { paused = true; stage = 'run'; apply(); } // the runner rendered first, before TcSafety had loaded today's result: redraw a resumed session now that every module is up
       preload();

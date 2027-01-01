@@ -757,5 +757,13 @@ test('P5-1 parseModelList: Gemini gives limits only - never a price', function (
   r.models.forEach(function (/** @type {any} */ m) { assert.ok(!('priceIn1M' in m) && !('priceOut1M' in m), m.id + ' must carry no price'); });
 });
 
+test('TIMEOUT from proxy HTTP 408 preserves status 408 for diagnostics', function () {
+  const h = harness([{ status: 408, body: '' }], { fetchMs: 7000 });
+  const r = LlmCore.call(h.deps, h.cfg, REQ);
+  assert.strictEqual(r.result.ok, false);
+  assert.strictEqual(r.result.code, 'TIMEOUT');
+  assert.strictEqual(r.result.status, 408);
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

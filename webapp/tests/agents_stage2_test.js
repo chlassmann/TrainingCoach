@@ -278,15 +278,24 @@ test('AG-03: the review prompt carries the validate result as data, allowlists r
   assert.ok(d.allowed_rules.includes('PR_001') && d.allowed_rules.includes('no_vertical_pull'));
 });
 
-test('LLM draft checks all performed and reserved dates even when the last date matches the draft', () => {
+test('LLM draft allows exercises performed or reserved on other days of the week', () => {
   const inp = input({ date: '2026-11-12', weekExerciseDates: { EX_bench_press: ['2026-11-07', '2026-11-12'] }, frozenWeek: { days: [{ date: '2026-11-10', exercises: [{ exerciseId: 'EX_bench_press' }] }] } });
   const draft = { sessions: [{ date: '2026-11-12', weekday: 'Thu', exercises: [{ exerciseId: 'EX_bench_press', sets: 2 }] }] };
   const result = AgentsCore.validateDraft(inp, draft, { validatePlan: () => ({ issues: [], warnings: [] }) }, undefined);
-  assert.strictEqual(result.passed, false);
-  assert.ok(result.issues.some((/** @type {any} */ i) => i.code === 'exercise_repeated_in_week'));
+  assert.strictEqual(result.passed, true);
+  assert.ok(!result.issues.some((/** @type {any} */ i) => i.code === 'exercise_repeated_in_week'));
   const next = input({ date: '2026-11-13', weekExerciseDates: { EX_bench_press: ['2026-11-12'] } });
   draft.sessions[0].date = '2026-11-13'; draft.sessions[0].weekday = 'Fri';
   assert.strictEqual(AgentsCore.validateDraft(next, draft, { validatePlan: () => ({ issues: [], warnings: [] }) }, undefined).passed, true);
+});
+
+test('chain: under_time warning queues plan review when time.util.min_ratio is configured', () => {
+  const underParams = Object.assign({}, params, { 'time.util.min_ratio': 0.85 });
+  const e = env({ loadInput: () => input({ params: underParams }) });
+  AgentsCore.executeJob(job('J_UNDER', 'daily_plan'), e);
+  const val = JSON.parse(e.appended[0].Validation_Json);
+  assert.ok(val.warnings.some((/** @type {any} */ w) => w.code === 'under_time'), JSON.stringify(val.warnings));
+  assert.strictEqual(val.review.state, 'queued');
 });
 
 test('assembleHorizonInput ignores legacy template rows', () => {

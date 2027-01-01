@@ -83,8 +83,8 @@ var ApiOpsCore = (function () {
     return { stored: stored };
   }
 
-  /** B7: the once-per-week rule belongs to PLANNING. A performed repeat is a fact: it is stored and only warned about. @returns {{code:string, msg:string}} */
-  function weekRepeatWarning() { return { code: 'week_repeat', msg: 'Diese Übung wurde in dieser Trainingswoche bereits an einem anderen Tag trainiert. Der Satz ist gespeichert; die automatische Planung bietet sie in dieser Woche nicht erneut an.' }; }
+  /** B7: factual hint only. Repeating an exercise in a training week is allowed in planning. @returns {{code:string, msg:string}} */
+  function weekRepeatWarning() { return { code: 'week_repeat', msg: 'Hinweis: Diese Übung wurde in dieser Trainingswoche bereits an einem anderen Tag trainiert. Der Satz ist gespeichert.' }; }
   /** @param {any} b @param {string} exerciseId @param {string} date @returns {boolean} */
   function weekConflict(b, exerciseId, date) {
     var weekOf = b.ctx.schema.rules.weekOf;

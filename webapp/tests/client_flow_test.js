@@ -589,6 +589,61 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     wCol.flow.start(); await tick();
     assert.ok(findId(tabCol, 'flow-fold-offline'), 'ensureHojeSlot works when children has no .filter()');
   }]);
+  queue.push(['Während des Trainings bleibt das Burgermenü nutzbar, Tab-Wechsel erhält die Einheit und Escape schließt das Menü', async () => {
+    const w = wire({
+      store: new Map([['tc.safety.v1', JSON.stringify({ date: TODAY, code: 'B2', blocked: false, painMode: null })]]),
+      nlEnv: () => ({ ok: true, data: { ok: true, plan: Object.assign({}, PLAN, { gymId: 'GYM_a', timeBudgetMin: 60 }), gymId: 'GYM_a', timeBudgetMin: 60, estMin: 50, warnings: [], proposals: [], weekAfter: {} } })
+    });
+    const bodyClasses = new Set();
+    w.doc.body.classList = {
+      toggle(/** @type {string} */ c, /** @type {boolean} */ force) { const on = force === undefined ? !bodyClasses.has(c) : !!force; if (on) bodyClasses.add(c); else bodyClasses.delete(c); return on; },
+      add(/** @type {string} */ c) { bodyClasses.add(c); },
+      remove(/** @type {string} */ c) { bodyClasses.delete(c); }
+    };
+    /** @type {Record<string,Function[]>} */ const docListeners = {};
+    w.doc.addEventListener = (/** @type {string} */ t, /** @type {Function} */ f) => { (docListeners[t] = docListeners[t] || []).push(f); };
+    const mb = w.doc.getElementById('flow-menu-btn');
+    const bd = w.doc.getElementById('flow-backdrop');
+    let focused = '';
+    mb.focus = () => { focused = 'menu-btn'; };
+    w.flow.start(); await tick();
+    // Start workout
+    const qsBtn = findId(w.doc.getElementById('tab-heute'), 'flow-qs-btn');
+    assert.ok(qsBtn, 'Schnellstart button available');
+    qsBtn.listeners.click[0]();
+    await tick(); await tick();
+    assert.strictEqual(w.flow.getStage(), 'run', 'workout is running');
+    assert.ok(bodyClasses.has('running'), 'body.running is set');
+    // Open burger menu while running
+    w.flow.setMenu(true, false);
+    assert.strictEqual(w.flow.isMenuOpen(), true, 'burger menu opens during training');
+    assert.ok(bodyClasses.has('menu-open'), 'body.menu-open toggled during training');
+    assert.strictEqual(mb.getAttribute('aria-expanded'), 'true');
+    assert.strictEqual(bd.hidden, false, 'backdrop shown');
+    // Escape closes the menu regardless of focused element and returns focus
+    let prevented = false;
+    assert.ok(docListeners.keydown && docListeners.keydown.length > 0, 'document keydown listener registered');
+    docListeners.keydown[0]({ key: 'Escape', preventDefault() { prevented = true; } });
+    assert.strictEqual(prevented, true, 'Escape preventDefault called');
+    assert.strictEqual(w.flow.isMenuOpen(), false, 'Escape closes burger menu');
+    assert.strictEqual(bodyClasses.has('menu-open'), false, 'body.menu-open removed');
+    assert.strictEqual(bd.hidden, true, 'backdrop hidden');
+    assert.strictEqual(focused, 'menu-btn', 'focus returned to burger button');
+    // Switching to another tab and back preserves running workout & stage
+    w.flow.setMenu(true, false);
+    w.flow.go('woche');
+    w.flow.setMenu(false, true);
+    assert.strictEqual(w.flow.getTab(), 'woche');
+    assert.strictEqual(w.flow.getStage(), 'run', 'stage stays run on another tab');
+    assert.strictEqual(w.doc.getElementById('tab-heute').hidden, true);
+    assert.strictEqual(w.doc.getElementById('tab-woche').hidden, false);
+    assert.ok(bodyClasses.has('running'), 'body.running stays active while inspecting Woche');
+    w.flow.go('heute');
+    assert.strictEqual(w.flow.getTab(), 'heute');
+    assert.strictEqual(w.flow.getStage(), 'run', 'returning to Heute keeps workout running');
+    assert.strictEqual(w.doc.getElementById('runner-root').hidden, false, 'runner stays visible');
+    assert.strictEqual(w.doc.getElementById('safety-root').hidden, true, 'safety screen stays hidden');
+  }]);
   for (const [name, fn] of queue) { try { await fn(); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e instanceof Error ? e.stack : e)); } }
   delete /** @type {any} */ (globalThis).Rules; delete /** @type {any} */ (globalThis).document;
   if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }

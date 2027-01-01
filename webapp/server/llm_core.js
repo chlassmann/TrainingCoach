@@ -254,7 +254,7 @@ var LlmCore = (function () {
         // failure kinds: retry inside the budget for rate_limit/server/timeout/network, never for rejected
         record(a, route, kind === 'timeout' ? 'timeout' : 'error', undefined, isFb(ri), repairUsed);
         if (kind === 'rejected') { lastErr = { code: 'REJECTED', status: a.status, reason: a.reason || 'http ' + a.status }; break; } // 4xx (proxy or direct: bad schema, unknown/retired model, bad key): no retry on this row, but the next row may still work
-        lastErr = { code: kind === 'timeout' ? 'TIMEOUT' : kind === 'rate_limit' ? 'RATE_LIMIT' : 'ERROR' };
+        lastErr = { code: kind === 'timeout' ? 'TIMEOUT' : kind === 'rate_limit' ? 'RATE_LIMIT' : 'ERROR', status: kind === 'timeout' && a.status ? a.status : undefined };
         if (tries >= cfgNum(cfg.maxTries, MAX_TRIES)) break;
         var wait = a.retryAfterMs !== undefined ? a.retryAfterMs : Math.round(BACKOFF_MS[tries - 1] * (0.5 + deps.random()));
         if (totalMs && left() - wait < FALLBACK_MIN_LEFT_MS) break; // sync: a retry needs the wait plus >= 2 s, else try the fallback or give up

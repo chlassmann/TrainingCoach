@@ -378,10 +378,77 @@ test('planListHtml spells out supersets (they have parts/rounds, no name/sets)',
   assert.ok(html.includes('Unilateral Incline Press'));
 });
 
-test('moveExercise: an unstarted exercise may pass one that already started; a started one never moves', () => {
+test('moveExercise: any exercise (unstarted, active, or completed) may move; recorded order stays unchanged and the open tab follows', () => {
   const m = fresh(null); logAll(m, 0);
+  const recordedOrder = m.st.exercises[0].order;
+  assert.ok(recordedOrder > 0, 'completed exercise has recorded order');
   assert.ok(L.moveExercise(m.st, 1, -1)); assert.strictEqual(m.st.exercises[0].name, 'KH-Seitheben + Cable Fly'); assert.strictEqual(m.st.exercises[1].name, 'Barbell Bench Press');
-  assert.strictEqual(L.moveExercise(m.st, 1, 1), false, 'started exercise stays');
+  assert.ok(L.moveExercise(m.st, 1, 1), 'completed exercise moves too');
+  assert.strictEqual(m.st.exercises[2].name, 'Barbell Bench Press');
+  assert.strictEqual(m.st.exercises[2].order, recordedOrder, 'performed order untouched');
+  assert.strictEqual(L.moveExercise(m.st, 2, 1), false, 'out of bounds rejected');
+  assert.strictEqual(L.moveExercise(m.st, 0, -1), false, 'negative bound rejected');
+});
+
+test('dropTargetIndex: computes target index for before/after drops and rejects no-op/invalid inputs', () => {
+  assert.strictEqual(L.dropTargetIndex(0, 2, 'after', 3), 2);
+  assert.strictEqual(L.dropTargetIndex(0, 2, 'before', 3), 1);
+  assert.strictEqual(L.dropTargetIndex(2, 0, 'before', 3), 0);
+  assert.strictEqual(L.dropTargetIndex(2, 0, 'after', 3), 1);
+  assert.strictEqual(L.dropTargetIndex(1, 1, 'before', 3), -1, 'drop on self before');
+  assert.strictEqual(L.dropTargetIndex(1, 1, 'after', 3), -1, 'drop on self after');
+  assert.strictEqual(L.dropTargetIndex(0, 1, 'before', 3), -1, 'before next neighbour is a no-op');
+  assert.strictEqual(L.dropTargetIndex(2, 1, 'after', 3), -1, 'after prev neighbour is a no-op');
+  assert.strictEqual(L.dropTargetIndex(0, 0, 'after', 1), -1, 'single item list');
+  assert.strictEqual(L.dropTargetIndex(-1, 1, 'after', 3), -1, 'negative from');
+  assert.strictEqual(L.dropTargetIndex(0, 3, 'before', 3), -1, 'out of bounds hover');
+  assert.strictEqual(L.dropTargetIndex(1.5, 0, 'before', 3), -1, 'non-integer index');
+});
+
+test('reorderExercise: moves unstarted, active, and completed exercises across slots; keeps performed order and active tab object', () => {
+  const m = fresh(null);
+  logAll(m, 0); // completed exercise
+  tapRir(m.st, 1, 1); L.confirmRow(m.st, 1, m.deps); // partially started (active) exercise
+  const completedEx = m.st.exercises[0];
+  const activeEx = m.st.exercises[1];
+  const completedOrder = completedEx.order;
+  const activeOrder = activeEx.order;
+  assert.ok(completedOrder > 0 && activeOrder > 0, 'started exercises have recorded order');
+  m.st.cur = 2;
+  assert.ok(L.reorderExercise(m.st, 2, 0));
+  assert.deepStrictEqual(m.st.exercises.map((e) => e.name), ['Unilateral Incline Press', 'Barbell Bench Press', 'KH-Seitheben + Cable Fly']);
+  assert.strictEqual(m.st.cur, 0, 'active tab follows moved exercise');
+  assert.strictEqual(completedEx.order, completedOrder, 'completed exercise order untouched');
+  assert.strictEqual(activeEx.order, activeOrder, 'active exercise order untouched');
+  // Completed exercise moves directly from 1 to 2
+  m.st.cur = 1;
+  assert.ok(L.reorderExercise(m.st, 1, 2), 'completed exercise can be dragged');
+  assert.deepStrictEqual(m.st.exercises.map((e) => e.name), ['Unilateral Incline Press', 'KH-Seitheben + Cable Fly', 'Barbell Bench Press']);
+  assert.strictEqual(m.st.cur, 2, 'active tab follows completed exercise');
+  assert.strictEqual(completedEx.order, completedOrder, 'completed exercise order still untouched');
+  // Partially started (active) exercise moves directly from 1 to 0
+  m.st.cur = 1;
+  assert.ok(L.reorderExercise(m.st, 1, 0), 'active exercise can be dragged');
+  assert.deepStrictEqual(m.st.exercises.map((e) => e.name), ['KH-Seitheben + Cable Fly', 'Unilateral Incline Press', 'Barbell Bench Press']);
+  assert.strictEqual(m.st.cur, 0, 'active tab follows active exercise');
+  assert.strictEqual(activeEx.order, activeOrder, 'active exercise order still untouched');
+  // Invalid/no-op moves rejected
+  assert.strictEqual(L.reorderExercise(m.st, 0, 0), false, 'no-op move');
+  assert.strictEqual(L.reorderExercise(m.st, -1, 1), false, 'negative from');
+  assert.strictEqual(L.reorderExercise(m.st, 0, 9), false, 'out of bounds to');
+  // Dragging another exercise shifts st.cur to follow the still-selected exercise
+  m.st.cur = 2; // Barbell Bench Press
+  assert.ok(L.reorderExercise(m.st, 1, 2));
+  assert.strictEqual(m.st.exercises[m.st.cur], completedEx, 'active tab still points to Barbell Bench Press');
+  // renderHtml marks all tabs draggable when more than 1 exercise exists, and keeps exup/exdown for completed/active exercises
+  const view = { now: m.deps.now(), ui: { sheet: '' }, pending: {}, rejected: {} };
+  const html = L.renderHtml(m.st, view, m.deps);
+  assert.ok(html.includes('data-act="tab" data-i="0" data-drag="1"'), 'active tab 0 draggable');
+  assert.ok(html.includes('data-act="tab" data-i="1" data-drag="1"'), 'completed tab 1 draggable');
+  assert.ok(html.includes('data-act="tab" data-i="2" data-drag="1"'), 'unstarted tab 2 draggable');
+  assert.ok(html.includes('data-act="exup"'), 'exup button rendered on completed/active exercise');
+  assert.ok(html.includes('data-act="exdown"'), 'exdown button rendered on completed/active exercise');
+  assert.ok(html.includes('tcr-grip'), 'grip handle rendered on tabs');
 });
 
 test('swapExercise (Alternative): unstarted only; sets stay, weights re-suggested, Substitution_Of on later sets, validates', () => {
@@ -394,6 +461,45 @@ test('swapExercise (Alternative): unstarted only; sets stay, weights re-suggeste
   const f = fresh(null); assert.ok(L.swapExercise(f.st, 1, 1, { name: 'Pec Deck' }, f.deps));
   assert.strictEqual(f.st.exercises[1].name, 'KH-Seitheben + Pec Deck'); assert.ok(f.st.exercises[1].unmapped);
   assert.strictEqual(L.swapExercise(f.st, 1, 0, { name: '  ' }, f.deps), false);
+});
+
+test('swapExercise modes (top/std/hyp/cal/max), detectSwapMode, manufacturer tag, and swap sheet dropdown', () => {
+  assert.deepStrictEqual(L.SWAP_MODES.map((m) => m[0]), ['top', 'std', 'hyp', 'cal', 'max']);
+  const m = fresh(null);
+  assert.strictEqual(L.detectSwapMode(m.st.exercises[0], m.st.exercises[0].parts[0]), 'top', 'top-set exercise preselects top');
+  assert.strictEqual(L.detectSwapMode(m.st.exercises[1], m.st.exercises[1].parts[0]), 'std', 'regular exercise preselects std');
+  assert.strictEqual(L.detectSwapMode(m.st.exercises[2], m.st.exercises[2].parts[0]), 'cal', 'new gym-bound exercise preselects cal');
+  // Swap to Hypertrophie with manufacturer
+  assert.ok(L.swapExercise(m.st, 2, 0, { name: 'Incline Machine', exerciseId: 'INC_M', mode: 'hyp', manufacturer: 'gym80', substitutionReason: 'preference' }, m.deps));
+  const ex = m.st.exercises[2];
+  assert.strictEqual(ex.topSet, false);
+  assert.deepStrictEqual(ex.repRange, { min: 8, max: 12 });
+  assert.deepStrictEqual(ex.targetRir, { min: 1, max: 2 });
+  assert.strictEqual(/** @type {any} */ (ex.parts[0]).manufacturer, 'gym80');
+  assert.ok(ex.note.includes('Hypertrophie') && ex.note.includes('Hersteller: gym80'));
+  assert.strictEqual(L.detectSwapMode(ex, ex.parts[0]), 'hyp');
+  // Swap to Kalibrierung sets newDevice=true
+  assert.ok(L.swapExercise(m.st, 2, 0, { name: 'Chest Press', exerciseId: 'CP_1', mode: 'cal', manufacturer: 'Matrix' }, m.deps));
+  assert.strictEqual(ex.parts[0].newDevice, true);
+  assert.ok(ex.note.includes('Kalibrierung') && !ex.note.includes('Hypertrophie'));
+  // Swap to Top-Set ensures at least 2 rows (top + backoff)
+  const m2 = fresh(null);
+  m2.st.exercises[2].rows = [m2.st.exercises[2].rows[0]];
+  assert.ok(L.swapExercise(m2.st, 2, 0, { name: 'Heavy Press', exerciseId: 'HP_1', mode: 'top' }, m2.deps));
+  assert.strictEqual(m2.st.exercises[2].topSet, true);
+  assert.strictEqual(m2.st.exercises[2].rows.length, 2);
+  assert.deepStrictEqual(m2.st.exercises[2].rows.map((r) => r.role), ['top', 'backoff']);
+  // Swap to Messung creates warmups + RIR 0 top measurement set
+  assert.ok(L.swapExercise(m2.st, 2, 0, { name: 'Bench Test', exerciseId: 'BT_1', mode: 'max' }, m2.deps));
+  assert.strictEqual(m2.st.exercises[2].rows[0].role, 'warmup');
+  assert.strictEqual(m2.st.exercises[2].rows[1].role, 'top');
+  assert.strictEqual(m2.st.exercises[2].rows[1].cells[0].rir, 0);
+  assert.ok(m2.st.exercises[2].note.includes('Maximalmessung'));
+  // Swap sheet HTML renders the 5-option Modus dropdown + hint
+  const view = { now: m.deps.now(), ui: { sheet: 'swap', swap: { i: 0, part: 0 }, swapMode: 'top', swapReason: 'availability' }, pending: {}, rejected: {} };
+  const html = L.renderHtml(m.st, view, m.deps);
+  assert.ok(html.includes('id="tcr-swapmode"') && html.includes('id="tcr-swapmode-hint"'));
+  for (const [, lbl] of L.SWAP_MODES) assert.ok(html.includes('>' + lbl + '</option>'), 'missing mode option: ' + lbl);
 });
 
 test('D168 startPlanGate: shown plan starts only when gym/budget/type/day match; a foreign-gym bootstrap plan is never started; offline fallback needs a matching gym', () => {

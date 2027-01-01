@@ -567,10 +567,12 @@ function ApiPlan_llmRevision_(ss, b, p, current, lastReview, context, opId) {
   var input = AgentsCore.assembleDailyInput(loaded.raw);
   var cachedPlanner = ApiPlan_dedupCached_(ss, opId, 'plan_day_planner');
   if (cachedPlanner && !ApiPlan_learningCacheValid_(cachedPlanner, b.learningContext)) cachedPlanner = null;
+  var revisionBudgetMs = PlanRevisionCore.budgetMs(undefined);
+  try { revisionBudgetMs = PlanRevisionCore.budgetMs(ApiConfig_read_(ss)['plan.revision_budget_ms']); } catch (e) { /* optional key, default 90 s stands */ }
   var planned = cachedPlanner && cachedPlanner.planned ? cachedPlanner.planned : AgentsCore.runPlanner('daily', input, {
     llmCall: function (/** @type {any} */ req) { return ApiLlm_call_(req); },
     rules: { validatePlan: Rules.validatePlan, estimateMinutes: Rules.estimateMinutes },
-    opId: opId, jobParams: p, isRevision: true, maxRepairs: 0, allowFallback: false, sync: true, maxTotalMs: 30000
+    opId: opId, jobParams: p, isRevision: true, maxRepairs: 0, allowFallback: false, sync: true, maxTotalMs: revisionBudgetMs
   });
   if (!cachedPlanner && planned.ok) {
     try { ApiPlan_dedupRemember_(ss, opId, 'plan_day_planner', { planned: planned, learningContextKey: b.learningContext && b.learningContext.key || 'off' }); } catch (e) { Api_log_('WARN', 'planPlannerDedup', 'dedup write failed: ' + String(e).slice(0, 80), {}); }
@@ -591,8 +593,7 @@ function ApiPlan_llmRevision_(ss, b, p, current, lastReview, context, opId) {
  * B3 (user decision): an APPROVED LLM revision of today/a future day is saved at once as a fixed day (`fixedBy:'revision'`) in the WeekPlan row,
  * so the day view and the week view stay consistent and later re-plans keep it. Fail-soft: no WeekPlan tab, a day in the past, a conflict
  * (e.g. an exercise already planned on another day) or any error leaves the row untouched and never blocks the plan.
- * F3: the once-per-week rule sees the exercises really performed earlier this week (PlanCore.performedDates of the request input `b.input`, built here when
- * the caller passes none), and kind (multi/iso) and supersets of the revised plan are kept.
+ * F3: kind (multi/iso) and supersets of the revised plan are kept; exercises may repeat across different days of the week.
  * @param {any} ss @param {{date:string}} p @param {any} res planDay result with source 'llm_revision' and revision.state 'approved' @param {any} b ApiPlan_buildInput_ result of the request (required: a full input build outside the lock could freeze/write WeekPlan itself) @returns {boolean} true when saved
  */
 function ApiPlan_persistRevision_(ss, p, res, b) {

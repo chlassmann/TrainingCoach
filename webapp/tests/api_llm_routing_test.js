@@ -390,5 +390,47 @@ test('jobsTick_ and the Drive trigger emit Cloud Logging directly without AppLog
   assert.strictEqual(drive.sheets.AppLog.writes.length, 0);
 });
 
+test('ApiLlm_fetch_ forwards timeoutS as timeout (ms) and omits invalid values', () => {
+  const h = harness();
+  h.run(`
+    var __fetchCalls = [];
+    UrlFetchApp = {
+      fetch: function (url, opts) {
+        __fetchCalls.push({ url: url, opts: opts });
+        return { getResponseCode: function () { return 200; }, getAllHeaders: function () { return {}; }, getContentText: function () { return '{}'; } };
+      }
+    };
+    ApiLlm_fetch_('https://example.test/v1', { headers: {}, payload: { a: 1 }, timeoutS: 45 });
+    ApiLlm_fetch_('https://example.test/v1', { headers: {}, payload: { a: 1 }, timeoutS: 0 });
+    ApiLlm_fetch_('https://example.test/v1', { headers: {}, payload: { a: 1 } });
+  `);
+  const calls = h.run('__fetchCalls');
+  assert.strictEqual(calls.length, 3);
+  assert.strictEqual(calls[0].opts.timeout, 45000);
+  assert.strictEqual('timeout' in calls[1].opts, false);
+  assert.strictEqual('timeout' in calls[2].opts, false);
+});
+
+test('ApiLlm_call_ logs latencyMs, model, and elapsed seconds on TIMEOUT (no status)', () => {
+  const h = harness();
+  h.run(`
+    ApiLlm_config_ = function () { return { budgetEur: 30, warnPct: 80, usdEur: undefined, debug: false }; };
+    ApiLlm_usageRows_ = function () { return []; };
+    ApiLlm_run_ = function () {
+      return {
+        result: { ok: false, code: 'TIMEOUT', latencyMs: 30120 },
+        usageRows: [{ Usage_ID: 'U1', Ts: new Date().toISOString(), Task_Key: 'AG-02', Model: 'gemini-test', Cost_EUR: 0, Cost_Source: 'price_table', Status: 'timeout' }]
+      };
+    };
+    ApiLlm_call_({ task: 'AG-02', messages: [] });
+  `);
+  const entry = h.logEntries.find((/** @type {any} */ e) => e && e.fn === 'llm_AG-02');
+  assert.ok(entry, 'llm_AG-02 log entry missing');
+  assert.strictEqual(entry.message, 'call failed TIMEOUT (30 s)');
+  assert.strictEqual(entry.context.latencyMs, 30120);
+  assert.strictEqual(entry.context.model, 'gemini-test');
+  assert.strictEqual(entry.context.rows, 1);
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

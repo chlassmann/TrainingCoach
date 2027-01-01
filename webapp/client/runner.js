@@ -1231,6 +1231,28 @@ var TcRunner = (function () {
     if (scheme === 'max') return 'Aufwärmsätze, dann 1 Messsatz mit ' + rangeDe(T.max.reps) + ' Wdh. bis RIR 0. „Sätze“ zählt den Messsatz mit.';
     return 'Arbeitssätze mit ' + rangeDe(T.std.reps) + ' Wiederholungen, ohne RIR-Ziel.';
   }
+  /** Modes selectable when choosing an alternative exercise (ranges come from bootstrap.addTypes). */
+  var SWAP_MODES = [['top', 'Top-Set'], ['std', 'Standard'], ['hyp', 'Hypertrophie'], ['cal', 'Kalibrierung'], ['max', 'Messung']];
+  /** Pre-selects the matching mode for the exercise/part being replaced. @param {Exercise|null|undefined} ex @param {Part|null|undefined} part @returns {string} */
+  function detectSwapMode(ex, part) {
+    if (!ex) return 'std';
+    var explicit = /** @type {any} */ (ex).mode;
+    if (explicit && SWAP_MODES.some(function (m) { return m[0] === explicit; })) return String(explicit);
+    if (ex.kind === 'single' && ex.topSet) return 'top';
+    if (part && part.newDevice) return 'cal';
+    var nt = String(ex.note || '');
+    if (/Maximalmessung/i.test(nt)) return 'max';
+    if (/Kalibrierung/i.test(nt)) return 'cal';
+    if (/Hypertrophie/i.test(nt)) return 'hyp';
+    return 'std';
+  }
+  /** @param {string} mode @param {any} boot @returns {string} */
+  function swapModeHint(mode, boot) {
+    var T = addTypesOf(boot);
+    if (mode === 'cal') return 'Kalibrierung: Arbeitssätze mit ' + rangeDe(T.std.reps) + ' Wdh.; das Gerät/die Übung wird als neu kalibriert markiert.';
+    if (mode === 'top' || mode === 'hyp' || mode === 'max') return addSchemeHint(mode, boot);
+    return addSchemeHint('std', boot);
+  }
 
   /**
    * "+ Übung": free text, exact alias hit gives the Exercise_ID, otherwise exerciseId '' = unmapped (the empty id is the flag the server and volumeWeek see;
@@ -1312,15 +1334,46 @@ var TcRunner = (function () {
     return [a, b];
   }
   /**
-   * Reorders the session: swaps exercise i with its neighbour (d = -1 earlier, +1 later). Only an exercise without logged or skipped sets moves (its sets
-   * carry no exerciseOrder yet); a neighbour that already started may be passed (its sets keep the order they were logged with); the open tab follows.
+   * Reorders the session: swaps exercise i with its neighbour (d = -1 earlier, +1 later). Any exercise (unstarted, active, completed, or skipped)
+   * may move; a started exercise keeps the performed `order` recorded when its first set was logged or skipped; the open tab follows.
    * @param {State} st @param {number} i @param {number} d @returns {boolean} true when it moved
    */
   function moveExercise(st, i, d) {
     var j = i + d; var a = st.exercises;
-    if (i < 0 || i >= a.length || j < 0 || j >= a.length || !unstarted(a[i])) return false;
+    if (i < 0 || i >= a.length || j < 0 || j >= a.length) return false;
     var t = a[i]; a[i] = a[j]; a[j] = t;
     if (st.cur === i) st.cur = j; else if (st.cur === j) st.cur = i;
+    return true;
+  }
+  /**
+   * Computes the destination array index when dropping item `from` before or after `hoverIdx` in a list of length `len`.
+   * Returns -1 for invalid inputs or a no-op drop.
+   * @param {number} from @param {number} hoverIdx @param {'before'|'after'} side @param {number} len @returns {number}
+   */
+  function dropTargetIndex(from, hoverIdx, side, len) {
+    if (!Number.isInteger(from) || !Number.isInteger(hoverIdx) || !Number.isInteger(len) || len <= 1) return -1;
+    if (from < 0 || from >= len || hoverIdx < 0 || hoverIdx >= len) return -1;
+    var raw = hoverIdx + (side === 'after' ? 1 : 0);
+    var to = from < raw ? raw - 1 : raw;
+    to = Math.max(0, Math.min(len - 1, to));
+    return to === from ? -1 : to;
+  }
+  /**
+   * Moves any exercise (unstarted, active, completed, or skipped) directly from index `from` to index `to` (drag-and-drop).
+   * Started/completed exercises keep their recorded performed `order`; the active tab follows the same exercise object.
+   * @param {State} st @param {number} from @param {number} to @returns {boolean} true when order changed
+   */
+  function reorderExercise(st, from, to) {
+    var a = st && st.exercises;
+    if (!Array.isArray(a) || !Number.isInteger(from) || !Number.isInteger(to)) return false;
+    if (from < 0 || from >= a.length || to < 0 || to >= a.length || from === to) return false;
+    var curEx = a[st.cur];
+    var moved = a.splice(from, 1)[0];
+    a.splice(to, 0, moved);
+    if (curEx) {
+      var ni = a.indexOf(curEx);
+      if (ni >= 0) st.cur = ni;
+    }
     return true;
   }
   /** @param {State} st @returns {string} a superset group id no exercise of the session uses yet */
@@ -1332,7 +1385,9 @@ var TcRunner = (function () {
   /**
    * Alternative for an exercise (machine taken, no equipment): replaces one part of an exercise that has no logged/skipped set yet. The sets stay, weights are
    * re-suggested from the history of the new exercise at this gym, the original id is carried as Substitution_Of of every set logged afterwards.
-   * @param {State} st @param {number} exIdx @param {number} partIdx @param {{name:string, exerciseId?:string, substitutionReason?:string}} pick @param {Deps} deps @returns {boolean}
+   * When `pick.mode` is omitted (or 'keep'), the training concept (repRange/targetRir/reps/sets) survives unchanged (D169).
+   * When `pick.mode` is one of top|std|hyp|cal|max, the corresponding mode scheme is applied.
+   * @param {State} st @param {number} exIdx @param {number} partIdx @param {{name:string, exerciseId?:string, substitutionReason?:string, mode?:string, manufacturer?:string}} pick @param {Deps} deps @returns {boolean}
    */
   function swapExercise(st, exIdx, partIdx, pick, deps) {
     var ex = st.exercises[exIdx]; var part = ex && ex.parts[partIdx];
@@ -1343,16 +1398,63 @@ var TcRunner = (function () {
     part.substitutionOf = part.substitutionOf || part.exerciseId || part.name;
     part.substitutionReason = pick && pick.substitutionReason ? pick.substitutionReason : 'other';
     part.exerciseId = id; part.name = name; part.gymBound = !!(pick && /** @type {any} */ (pick).gymBound);
+    var man = pick && pick.manufacturer ? String(pick.manufacturer).trim().slice(0, 80) : '';
+    if (man) /** @type {any} */ (part).manufacturer = man;
+    else delete /** @type {any} */ (part).manufacturer;
     delete part.equipmentId;
-    part.newDevice = part.gymBound && !lastRows(deps.boot, id, st.gymId).length && !sharedDeviceAt(deps.boot, id, st.gymId); // calibration flag like buildExercise; E-9: not for a shared link
+    var reqMode = pick && pick.mode && SWAP_MODES.some(function (m) { return m[0] === pick.mode; }) ? String(pick.mode) : '';
+    part.newDevice = reqMode === 'cal' ? true : (part.gymBound && !lastRows(deps.boot, id, st.gymId).length && !sharedDeviceAt(deps.boot, id, st.gymId)); // calibration flag like buildExercise; E-9: not for a shared link
     part.plateStep = (id && deps.boot && deps.boot.plateSteps && deps.boot.plateSteps[id]) || DEFAULT_PLATE_STEP;
     ex.cue = ''; // the cue described the exercise that was replaced (a superset's cue is not attributable to one part)
     ex.unmapped = ex.parts.some(function (x) { return !x.exerciseId; });
     ex.name = ex.kind === 'superset' ? ex.parts.map(function (x) { return x.name; }).join(' + ') : name;
     if (ex.kind === 'single') { ex.tab = name.length > 10 ? name.slice(0, 10) + '…' : name; ex.src = srcText(lastRows(deps.boot, id, st.gymId)); ex.knownDevice = false; ex.backoff = null; }
+    if (reqMode) {
+      var pendCount = ex.rows.filter(function (r) { return r.status === 'pending'; }).length || 3;
+      var shape = addSchemeShape(reqMode === 'cal' ? 'std' : reqMode, pendCount, deps.boot);
+      var modeLabel = reqMode === 'cal' ? 'Kalibrierung' : shape.note;
+      part.repRange = shape.repRange;
+      part.targetRir = shape.targetRir;
+      if (ex.kind === 'single') {
+        /** @type {any} */ (ex).mode = reqMode;
+        ex.topSet = shape.topSet;
+        ex.repRange = shape.repRange;
+        ex.targetRir = shape.targetRir;
+        ex.backoffRepRange = shape.backoffRepRange;
+        if (reqMode === 'top' && ex.rows.length < 2) {
+          var maxNo = 0; ex.rows.forEach(function (r) { if (r.no > maxNo) maxNo = r.no; });
+          ex.rows.push({ no: maxNo + 1, role: 'backoff', status: 'pending', unplanned: !!ex.unplanned, solo: false, editing: false, corrected: false, cells: [{ weightRaw: '', tgtKg: '', reps: shape.rows[1].reps || DEFAULT_REPS, rir: null, opId: '' }] });
+        }
+        var si = 0;
+        ex.rows.forEach(function (r) {
+          if (r.status !== 'pending' || !r.cells[partIdx]) return;
+          var sr = shape.rows[Math.min(si, shape.rows.length - 1)];
+          si++;
+          r.role = sr.role;
+          r.cells[partIdx].reps = sr.reps || DEFAULT_REPS;
+          r.cells[partIdx].rir = sr.rir;
+        });
+        var cleaned = String(ex.note || '').split(' · ').filter(function (seg) {
+          var s = seg.trim();
+          return s && s !== 'Top-Set + Back-Off' && s !== 'Hypertrophie' && s !== 'Maximalmessung' && s !== 'Kalibrierung';
+        });
+        if (modeLabel) cleaned.unshift(modeLabel);
+        ex.note = cleaned.join(' · ').slice(0, 200);
+      } else {
+        ex.rows.forEach(function (r) {
+          if (r.status === 'pending' && r.cells[partIdx]) r.cells[partIdx].reps = shape.rows[0].reps || DEFAULT_REPS;
+        });
+      }
+    }
+    if (man) {
+      var mTag = 'Hersteller: ' + man;
+      var curNote = String(ex.note || '');
+      if (curNote.indexOf(mTag) < 0) ex.note = (curNote ? curNote + ' · ' : '') + mTag;
+      ex.note = String(ex.note).slice(0, 200);
+    }
     var last = lastRows(deps.boot, id, st.gymId);
     var meta = { repRange: part.repRange || ex.repRange, targetRir: part.targetRir || ex.targetRir, plateStep: part.plateStep, topSet: ex.kind === 'single' && ex.topSet, region: ex.region };
-    ex.rows.forEach(function (r, i) { if (r.status === 'pending' && r.cells[partIdx]) { var pr = prefillSet(part, { role: /** @type {any} */ (r.role) }, i, last, deps, meta); r.cells[partIdx].weightRaw = pr.kg; r.cells[partIdx].tgtKg = pr.kg; if (pr.reps != null) r.cells[partIdx].reps = pr.reps; } });
+    ex.rows.forEach(function (r, i) { if (r.status === 'pending' && r.cells[partIdx]) { var pr = prefillSet(part, { role: /** @type {any} */ (r.role) }, i, last, deps, meta); r.cells[partIdx].weightRaw = pr.kg; r.cells[partIdx].tgtKg = pr.kg; if (pr.reps != null && !reqMode) r.cells[partIdx].reps = pr.reps; } });
     return true;
   }
   /**
@@ -1451,6 +1553,8 @@ var TcRunner = (function () {
     '.tcr header{padding:var(--tc-card-pad) var(--tc-page-pad);background:var(--card);border-bottom:2px solid var(--ink)}.tcr h1{font-family:Bahnschrift,Roboto Condensed,Arial Narrow,system-ui,sans-serif;letter-spacing:.02em;text-transform:uppercase}.tcr .mu{color:var(--mu);font-size:var(--tc-font-sm)}' +
     '.tcr .timer{display:none;background:var(--plate);color:var(--plate-ink);border-bottom:1px solid var(--ink);padding:var(--tc-gap) var(--tc-page-pad);align-items:center;gap:var(--tc-gap)}.tcr .timer b{font-size:var(--tc-font-xl);font-variant-numeric:tabular-nums}' +
     '.tcr .tabs{display:flex;gap:var(--tc-gap);padding:var(--tc-gap) var(--tc-page-pad);overflow-x:auto}.tcr .tabs button{flex:none;font-size:var(--tc-font-sm)}.tcr .tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700}' +
+    '.tcr .tabs button.drag-ok{cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.tcr .tabs .tcr-grip{opacity:.5;margin-right:4px;font-size:.9em;letter-spacing:-1px}' +
+    '.tcr .tabs.is-dragging{touch-action:none}.tcr .tabs button.dragging{opacity:.45;cursor:grabbing;transform:scale(1.04);box-shadow:0 4px 12px rgba(0,0,0,.22)}.tcr .tabs button.drag-over-before{box-shadow:-3px 0 0 0 var(--plate)}.tcr .tabs button.drag-over-after{box-shadow:3px 0 0 0 var(--plate)}' +
     '.tcr .tabs button.sk{text-decoration:line-through;opacity:.6}.tcr .tabs button.add{border-style:dashed;color:var(--ink)}.tcr main{padding:0 var(--tc-page-pad)}' +
     '.tcr .card{background:var(--card);border:1px solid var(--ln);border-radius:var(--tc-radius-lg);padding:var(--tc-card-pad);margin-bottom:var(--tc-gap)}.tcr .badge{font-size:var(--tc-font-xs);border-radius:var(--tc-radius);padding:2px 7px;background:var(--amber-bg);color:var(--amber);border:1px solid var(--amber)}' +
     '.tcr .srow{display:flex;flex-wrap:wrap;align-items:center;gap:4px var(--tc-gap);min-height:var(--tc-btn-min);padding:4px 0;border-top:1px solid var(--ln)}.tcr .srow .val{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}.tcr .srow .rl{font-weight:700}.tcr .srow button{margin:0}.tcr .ssbox{border:1px solid var(--ln);border-left:5px solid var(--plate);border-radius:var(--tc-radius);padding:var(--tc-btn-pad);margin:var(--tc-gap) 0}.tcr .sshead{font-weight:700;font-size:var(--tc-font-sm);overflow-wrap:anywhere}.tcr .sshead+.srow{border-top:0}.tcr .srow.skipped{opacity:.55}.tcr .srow .n{width:28px;font-weight:700;color:var(--mu)}.tcr .val{font-variant-numeric:tabular-nums;font-weight:600}' +
@@ -1615,9 +1719,11 @@ var TcRunner = (function () {
     h += '<div class="acts"><button data-act="addset">' + (ex.kind === 'superset' ? 'Ganze Runde +' : 'Satz hinzufügen') + '</button>' +
       (ex.kind === 'single' && st && ex.parts[0].exerciseId && !ex.parts[0].gymBound ? '<button data-act="maxload" title="Neue Basis messen: frühere Arbeitsgewichte dieser Übung werden angepasst">Max-Load messen</button>' : '') +
       (ex.kind === 'superset' ? ex.parts.map(function (_pt, k) { return '<button data-act="addset" data-part="' + k + '" title="Zusatzsatz nur für ' + esc(_pt.name) + '">Extra-Satz A' + (k + 1) + '</button>'; }).join('') : '') + (fin && st && nextExIdx(st, exIdx) >= 0 ? '<button data-act="nextex">Nächste Übung</button>' : '') + (activeIdx(ex) >= 0 ? '<button data-act="skipex">Übung überspringen</button>' : '') + '</div>';
-    if (st && unstarted(ex)) { // an exercise that has not started yet can move, be replaced by an alternative, or be combined into a superset
+    if (st && st.exercises.length > 1) {
       var up = exIdx > 0, dn = exIdx < st.exercises.length - 1;
       if (up || dn) h += '<div class="acts"><button data-act="exup"' + (up ? '' : ' disabled') + '>↑ früher</button><button data-act="exdown"' + (dn ? '' : ' disabled') + '>↓ später</button></div>';
+    }
+    if (st && unstarted(ex)) { // an exercise that has not started yet can be replaced by an alternative or split from a superset
       h += '<div class="acts">' + ex.parts.map(function (pt, k) {
         return '<button data-act="swapex" data-part="' + k + '">' + (ex.kind === 'superset' ? 'Alternative: ' + esc(pt.name) : 'Alternative wählen') + '</button>'; }).join('');
       if (ex.kind === 'superset') h += '<button data-act="sssplit">Supersatz trennen</button>'; // D156
@@ -1811,9 +1917,15 @@ var TcRunner = (function () {
     }
     if (sheet === 'swap') {
       var sx = st.exercises[v.ui.swap ? v.ui.swap.i : -1];
+      var sp = sx && v.ui.swap ? (sx.parts[v.ui.swap.part] || sx.parts[0]) : null;
+      var curMode = v.ui.swapMode && SWAP_MODES.some(function (m) { return m[0] === v.ui.swapMode; }) ? v.ui.swapMode : detectSwapMode(sx, sp);
       return '<div class="sheet"><div class="in"><div class="row"><h2>Alternative</h2><span class="sp"></span><button data-act="closesheet">Schließen</button></div>' +
-        '<div class="mu">Ersetzt ' + esc(sx && v.ui.swap ? (sx.parts[v.ui.swap.part] || sx.parts[0]).name : '') + ' für diese Einheit. Die Sätze bleiben, die Gewichte werden neu vorgeschlagen.</div>' +
-        (v.ui.addMsg ? '<div class="note" style="border-color:var(--red)">' + esc(v.ui.addMsg) + '</div>' : '') + '<label class="mu" for="tcr-swapreason">Grund des Tauschs</label><select id="tcr-swapreason" data-act="swapreason">' + [['availability', 'Verfügbarkeit'], ['preference', 'Bewusste Präferenz'], ['other', 'Anderer Grund']].map(function (reason) {
+        '<div class="mu">Ersetzt ' + esc(sp ? sp.name : '') + ' für diese Einheit. Die Gewichte werden neu vorgeschlagen.</div>' +
+        (v.ui.addMsg ? '<div class="note" style="border-color:var(--red)">' + esc(v.ui.addMsg) + '</div>' : '') +
+        '<label class="mu" for="tcr-swapmode">Modus</label><select class="fld" id="tcr-swapmode" data-act="swapmode">' + SWAP_MODES.map(function (m) {
+          return '<option value="' + m[0] + '"' + (curMode === m[0] ? ' selected' : '') + '>' + esc(m[1]) + '</option>';
+        }).join('') + '</select><div class="mu" id="tcr-swapmode-hint">' + esc(swapModeHint(curMode, _deps && _deps.boot)) + '</div>' +
+        '<label class="mu" for="tcr-swapreason">Grund des Tauschs</label><select class="fld" id="tcr-swapreason" data-act="swapreason">' + [['availability', 'Verfügbarkeit'], ['preference', 'Bewusste Präferenz'], ['other', 'Anderer Grund']].map(function (reason) {
           return '<option value="' + reason[0] + '"' + ((v.ui.swapReason || 'other') === reason[0] ? ' selected' : '') + '>' + reason[1] + '</option>';
         }).join('') + '</select><div class="mu">Nur „Bewusste Präferenz“ kann nach wiederholter Bestätigung eine Planpräferenz lernen; Verfügbarkeit wird nie dafür verwendet.</div><div id="tcr-picker"></div></div></div>';
     }
@@ -2099,7 +2211,11 @@ var TcRunner = (function () {
     var h = '<div class="tcr"><header><div class="row"><h1>' + esc(st.sessionType) + ' · ' + esc(st.date) + '</h1><span class="sp"></span><button data-act="pause" aria-label="Training pausieren und später (auch auf einem anderen Gerät) fortsetzen">Pausieren</button><button data-act="weekopen" aria-label="Wochenbelastung je Muskelgruppe anzeigen">Woche</button><button data-act="noteopen">Notiz</button><button data-act="nlopen">Anweisung</button></div></header>' +
       (view.ui.assess && view.ui.assess.text ? '<div class="note cal" id="tcr-assess" role="status">' + esc(view.ui.assess.text) + '</div>' : '') +
       '<div class="timer" id="tcr-timer"><span class="mu">Pause</span><b id="tcr-tt"></b><span class="sp"></span><button data-act="tsub">−30 s</button><button data-act="tadd">+30 s</button><button data-act="tskip">Überspringen</button></div>' +
-      '<div class="tabs">' + st.exercises.map(function (x, i) { return '<button data-act="tab" data-i="' + i + '" class="' + (i === st.cur ? 'on' : '') + (x.rows.length && x.rows.every(function (r) { return r.status === 'skipped'; }) ? ' sk' : '') + '">' + (i + 1) + ' ' + esc(x.tab) + '</button>'; }).join('') +
+      '<div class="tabs">' + st.exercises.map(function (x, i) {
+        var canDrag = st.exercises.length > 1;
+        var cls = (i === st.cur ? 'on' : '') + (x.rows.length && x.rows.every(function (r) { return r.status === 'skipped'; }) ? ' sk' : '') + (canDrag ? ' drag-ok' : '');
+        return '<button data-act="tab" data-i="' + i + '"' + (canDrag ? ' data-drag="1" title="Ziehen, um die Reihenfolge zu ändern"' : '') + ' class="' + cls.trim() + '">' + (canDrag ? '<span class="tcr-grip" aria-hidden="true">⋮⋮</span>' : '') + (i + 1) + ' ' + esc(x.tab) + '</button>';
+      }).join('') +
       '<button data-act="addex" class="add">+ Übung</button></div><main>';
     var ex = st.exercises[st.cur];
     var showReport = done && !view.ui.exView; // after the last set the report replaces the exercise card; a tap on a tab goes back to the sets
@@ -2127,7 +2243,7 @@ var TcRunner = (function () {
     var g = /** @type {any} */ (globalThis);
     /** @type {State|null} */
     var st = null;
-    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, repeatOk?:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, assessPopup?:string, ml?:any, handoff?:any, addType?:string}} */
+    /** @type {{sheet:string, exView:boolean, wasDone?:boolean, finMin?:string|null, del:{i:number,no:number}|null, swap:{i:number,part:number}|null, swapReason?:string, swapMode?:string, ssFrom:number|null, rpe:number|null, finishContext?:any, fcedit?:boolean, finMsg:string, startMsg:string, addMsg:string, draft:{nn:string, ns:string, nt:string}, rp:any, form:any, pickId:string, pickName:string, repeatOk?:string, nlDraft:string, noteDraft:string, noteMsg:string, nl:{busy:boolean, opId?:string, res:any, err:string, safety:string}|null, week:{state:string, data:any, err:string, seq:number}, assess:{busy:boolean, text:string, verdict:string}|null, assessPopup?:string, ml?:any, handoff?:any, addType?:string}} */
     var ui = { sheet: '', exView: false, del: null, swap: null, ssFrom: null, rpe: null, finMsg: '', startMsg: '', addMsg: '', draft: { nn: '', ns: '', nt: '' }, rp: null, form: null, pickId: '', pickName: '', nlDraft: '', noteDraft: '', noteMsg: '', nl: null, week: { state: '', data: null, err: '', seq: 0 }, assess: null };
 
     function boot() {
@@ -2539,17 +2655,40 @@ var TcRunner = (function () {
       var P = g.TcPicker; var el = /** @type {HTMLElement|null} */ (root.querySelector('#tcr-picker'));
       if (!P || !el || !st) return;
       var swapMode = ui.sheet === 'swap';
-      var h = P.mount(el, { catalog: function () { return P.get(); }, type: function () { return st ? st.sessionType : ''; }, gym: function () { return st ? st.gymId : ''; }, musclesOf: function () { var sw = ui.swap; var ex = sw && st ? st.exercises[sw.i] : null; var pt = ex && sw ? ex.parts[sw.part || 0] : null; return pt && pt.exerciseId ? String(pt.exerciseId) : ''; }, onPick: function (/** @type {any} */ sel) {
-        if (swapMode) { // Alternative: the pick replaces the exercise right away
-          var sw = ui.swap;
-          if (st && sw && swapExercise(st, sw.i, sw.part, Object.assign({}, sel, { substitutionReason: ui.swapReason || 'other' }), deps())) { ui.sheet = ''; ui.swap = null; ui.addMsg = ''; save(); noteEdit('Übung getauscht: ' + (sel && sel.name ? sel.name : '')); }
-          else ui.addMsg = 'Übung kann nicht getauscht werden: möglicherweise bereits diese Woche trainiert oder für einen anderen Tag geplant.';
-          render(); return;
+      var applySwapPick = function (/** @type {any} */ sel) {
+        var sw = ui.swap;
+        var modeSel = ui.swapMode && SWAP_MODES.some(function (m) { return m[0] === ui.swapMode; }) ? ui.swapMode : '';
+        if (st && sw && swapExercise(st, sw.i, sw.part, Object.assign({}, sel, { substitutionReason: ui.swapReason || 'other', mode: modeSel || undefined }), deps())) { ui.sheet = ''; ui.swap = null; ui.swapMode = ''; ui.addMsg = ''; save(); noteEdit('Übung getauscht: ' + (sel && sel.name ? sel.name : '')); }
+        else ui.addMsg = 'Übung kann nicht getauscht werden: möglicherweise bereits diese Woche trainiert oder für einen anderen Tag geplant.';
+        render();
+      };
+      var createAndSwap = swapMode && typeof ctx.call === 'function' ? function (/** @type {any} */ req) {
+        var opId = 'ce_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 1e6).toString(36);
+        return Promise.resolve(ctx.call('api_createExercise', opId, req.name, req.muscle, '', [{ muscle: req.muscle, role: 'direct' }], req.name)).then(function (/** @type {any} */ env) {
+          if (env && env.ok && env.data && env.data.exerciseId) {
+            var newId = String(env.data.exerciseId);
+            if (typeof P.registerLocal === 'function') P.registerLocal({ exerciseId: newId, name: req.name, primaryMuscles: [req.muscle], gym: st ? st.gymId : '', manufacturer: req.manufacturer || '' });
+            if (st && ui.sheet === 'swap' && ui.swap) applySwapPick({ name: req.name, exerciseId: newId, free: false, manufacturer: req.manufacturer || '' });
+            return { ok: true, exerciseId: newId };
+          }
+          var msg = (env && env.err && env.err.msg) || 'Übung konnte nicht im Katalog gespeichert werden.';
+          return { err: msg };
+        });
+      } : undefined;
+      var h = P.mount(el, {
+        enhanced: swapMode,
+        onCreate: createAndSwap,
+        catalog: function () { return P.get(); },
+        type: function () { return st ? st.sessionType : ''; },
+        gym: function () { return st ? st.gymId : ''; },
+        musclesOf: function () { var sw = ui.swap; var ex = sw && st ? st.exercises[sw.i] : null; var pt = ex && sw ? ex.parts[sw.part || 0] : null; return pt && pt.exerciseId ? String(pt.exerciseId) : ''; },
+        onPick: function (/** @type {any} */ sel) {
+          if (swapMode) { applySwapPick(sel); return; }
+          var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn'));
+          if (nn) { nn.value = sel.name; var sg = root.querySelector('#tcr-sugs'); if (sg) sg.innerHTML = ''; }
+          ui.pickName = sel.name; ui.pickId = sel.exerciseId || '';
         }
-        var nn = /** @type {HTMLInputElement|null} */ (root.querySelector('#tcr-nn'));
-        if (nn) { nn.value = sel.name; var sg = root.querySelector('#tcr-sugs'); if (sg) sg.innerHTML = ''; }
-        ui.pickName = sel.name; ui.pickId = sel.exerciseId || '';
-      } });
+      });
       if (typeof ctx.call === 'function') Promise.resolve(P.load(ctx)).then(function () { if ((ui.sheet === 'add' || ui.sheet === 'swap') && root.querySelector('#tcr-picker') === el) h.refresh(); }, function () { /* offline: free text stays */ });
     }
   /** @type {any} */ var assessTimer = null;
@@ -2649,6 +2788,7 @@ var TcRunner = (function () {
       }, function () { if (seq === ui.week.seq) { ui.week.state = 'err'; ui.week.err = 'Keine Verbindung.'; render(); } });
     }
     function render() {
+      if (drag) clearDrag();
       var openingAssess = false;
       if (st && !ui.sheet && assessPending.length && !editingInput() && !blockReason()) {
         ui.assessPopup = assessPending.shift();
@@ -2677,10 +2817,83 @@ var TcRunner = (function () {
       revTick();
       Promise.resolve(ctx.kick()).then(function () { fuTick(); refresh(); }, refresh); // dots follow the real queue state once the flush attempt settled
     }
-    /** Post-kick refresh must not wipe what the user is typing: skip while a sheet is open or an input has focus. */
+    /** @type {{from:number,target:number,hoverEl:any,side:'before'|'after'|'',pointerId:number,pointerType:string,startX:number,startY:number,active:boolean,timer:any,el:any,tabsEl:any}|null} */ var drag = null;
+    var suppressClick = false;
+    /** @type {any} */ var suppressTimer = null;
+    function clearDragMarkers() {
+      if (!drag) return;
+      if (drag.el && drag.el.classList) drag.el.classList.remove('dragging');
+      if (drag.tabsEl && drag.tabsEl.classList) drag.tabsEl.classList.remove('is-dragging');
+      if (drag.hoverEl && drag.hoverEl.classList) { drag.hoverEl.classList.remove('drag-over-before'); drag.hoverEl.classList.remove('drag-over-after'); }
+      drag.hoverEl = null;
+      drag.target = -1;
+      drag.side = '';
+    }
+    function clearDrag() {
+      if (!drag) return;
+      if (drag.timer) { clearTimeout(drag.timer); drag.timer = null; }
+      clearDragMarkers();
+      if (drag.active && drag.el && typeof drag.el.releasePointerCapture === 'function') {
+        try { drag.el.releasePointerCapture(drag.pointerId); } catch { /* capture may already be released */ }
+      }
+      drag = null;
+    }
+    function activateDrag() {
+      if (!drag || drag.active || !st || st.paused || ui.sheet) return;
+      if (st.exercises.length < 2 || !st.exercises[drag.from]) { clearDrag(); return; }
+      drag.active = true;
+      if (drag.timer) { clearTimeout(drag.timer); drag.timer = null; }
+      if (drag.el && drag.el.classList) drag.el.classList.add('dragging');
+      if (drag.tabsEl && drag.tabsEl.classList) drag.tabsEl.classList.add('is-dragging');
+      if (drag.el && typeof drag.el.setPointerCapture === 'function') {
+        try { drag.el.setPointerCapture(drag.pointerId); } catch { /* pointer capture unsupported */ }
+      }
+      if (drag.pointerType !== 'mouse' && g.navigator && typeof g.navigator.vibrate === 'function') {
+        try { g.navigator.vibrate(12); } catch { /* optional haptics */ }
+      }
+    }
+    /** @param {number} clientX */
+    function updateDragTarget(clientX) {
+      if (!drag || !drag.active || !drag.tabsEl || typeof drag.tabsEl.querySelectorAll !== 'function' || !st) return;
+      var btns = Array.prototype.slice.call(drag.tabsEl.querySelectorAll('button[data-act="tab"]'));
+      if (btns.length < 2 || btns.length !== st.exercises.length) return;
+      var tabsRect = typeof drag.tabsEl.getBoundingClientRect === 'function' ? drag.tabsEl.getBoundingClientRect() : null;
+      if (tabsRect) {
+        if (clientX < tabsRect.left + 32) drag.tabsEl.scrollLeft = Math.max(0, (drag.tabsEl.scrollLeft || 0) - 10);
+        else if (clientX > tabsRect.right - 32) drag.tabsEl.scrollLeft = (drag.tabsEl.scrollLeft || 0) + 10;
+      }
+      var hoverIdx = -1;
+      /** @type {'before'|'after'} */ var side = 'after';
+      for (var k = 0; k < btns.length; k++) {
+        var r = typeof btns[k].getBoundingClientRect === 'function' ? btns[k].getBoundingClientRect() : null;
+        if (!r) continue;
+        if (clientX <= r.right || k === btns.length - 1) {
+          hoverIdx = k;
+          side = clientX < (r.left + r.right) / 2 ? 'before' : 'after';
+          break;
+        }
+      }
+      if (hoverIdx < 0) return;
+      var to = dropTargetIndex(drag.from, hoverIdx, side, st.exercises.length);
+      if (drag.hoverEl && drag.hoverEl.classList) {
+        drag.hoverEl.classList.remove('drag-over-before');
+        drag.hoverEl.classList.remove('drag-over-after');
+      }
+      if (to >= 0) {
+        drag.target = to;
+        drag.side = side;
+        drag.hoverEl = btns[hoverIdx];
+        if (drag.hoverEl && drag.hoverEl.classList) drag.hoverEl.classList.add(side === 'before' ? 'drag-over-before' : 'drag-over-after');
+      } else {
+        drag.target = -1;
+        drag.side = '';
+        drag.hoverEl = null;
+      }
+    }
+    /** Post-kick refresh must not wipe what the user is typing or dragging: skip while a sheet is open, an input has focus, or a tab drag is active. */
     function refresh() {
       var doc = g.document; var ae = doc && doc.activeElement;
-      if (st && ui.sheet) return;
+      if (st && (ui.sheet || (drag && drag.active))) return;
       if (ae && root.contains && root.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
       render();
     }
@@ -2747,6 +2960,15 @@ var TcRunner = (function () {
     root.addEventListener('change', function (/** @type {any} */ ev) {
       var t = ev && ev.target; if (!t || !t.dataset) return;
       if (t.dataset.act === 'swapreason') { ui.swapReason = ['availability', 'preference', 'other'].indexOf(String(t.value)) >= 0 ? String(t.value) : 'other'; return; } // in place: no render, the picker below stays untouched
+      if (t.dataset.act === 'swapmode') {
+        var nextMode = String(t.value || '');
+        if (SWAP_MODES.some(function (m) { return m[0] === nextMode; })) {
+          ui.swapMode = nextMode;
+          var mh = root.querySelector('#tcr-swapmode-hint');
+          if (mh) mh.textContent = swapModeHint(nextMode, deps().boot);
+        }
+        return;
+      }
       if (t.dataset.act === 'devlinkchk') { if (ui.dev) ui.dev.linkGym = !!t.checked; return; }
       if (t.dataset.act === 'offlinetoggle') { if (typeof ctx.setOfflineMode === 'function') ctx.setOfflineMode(!!t.checked); render(); return; }
       if (st && t.dataset.act === 'devchk') {
@@ -2758,7 +2980,64 @@ var TcRunner = (function () {
     root.addEventListener('focusout', function () {
       if (assessPending.length) setTimeout(function () { if (st && !ui.sheet && !editingInput()) render(); }, 0);
     });
+    root.addEventListener('pointerdown', function (/** @type {any} */ ev) {
+      if (!st || st.paused || ui.sheet || !ev || ev.isPrimary === false) return;
+      if (typeof ev.button === 'number' && ev.button !== 0) return;
+      var btn = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('button[data-act="tab"][data-drag="1"]') : null;
+      if (!btn) return;
+      var from = Number(btn.dataset.i);
+      if (!Number.isInteger(from) || from < 0 || from >= st.exercises.length || st.exercises.length < 2 || !st.exercises[from]) return;
+      clearDrag();
+      var tabsEl = typeof btn.closest === 'function' ? btn.closest('.tabs') : null;
+      var pt = String(ev.pointerType || 'mouse');
+      drag = { from: from, target: -1, hoverEl: null, side: '', pointerId: ev.pointerId, pointerType: pt, startX: Number(ev.clientX) || 0, startY: Number(ev.clientY) || 0, active: false, timer: null, el: btn, tabsEl: tabsEl };
+      if (pt !== 'mouse') {
+        drag.timer = setTimeout(activateDrag, 220);
+        if (drag.timer && typeof drag.timer.unref === 'function') drag.timer.unref();
+      }
+    });
+    root.addEventListener('pointermove', function (/** @type {any} */ ev) {
+      if (!drag || !ev || ev.pointerId !== drag.pointerId) return;
+      if (drag.active && drag.pointerType === 'mouse' && typeof ev.buttons === 'number' && ev.buttons === 0) { finishDrag(ev, false); return; }
+      var x = Number(ev.clientX) || 0, y = Number(ev.clientY) || 0;
+      if (!drag.active) {
+        var dx = Math.abs(x - drag.startX), dy = Math.abs(y - drag.startY);
+        if (drag.pointerType === 'mouse') {
+          if (dx > 6 || dy > 6) activateDrag();
+        } else if (dx > 8 || dy > 8) {
+          clearDrag();
+          return;
+        }
+      }
+      if (!drag || !drag.active) return;
+      if (typeof ev.preventDefault === 'function') ev.preventDefault();
+      updateDragTarget(x);
+    });
+    /** @param {any} ev @param {boolean} cancel */
+    function finishDrag(ev, cancel) {
+      if (!drag || (ev && ev.pointerId !== drag.pointerId)) return;
+      var d0 = drag;
+      clearDrag();
+      if (!cancel && d0.active) {
+        suppressClick = true;
+        if (suppressTimer) clearTimeout(suppressTimer);
+        suppressTimer = setTimeout(function () { suppressClick = false; suppressTimer = null; }, 400);
+        if (suppressTimer && typeof suppressTimer.unref === 'function') suppressTimer.unref();
+        if (st && d0.target >= 0 && d0.target !== d0.from && reorderExercise(st, d0.from, d0.target)) {
+          save(); render();
+        }
+      }
+    }
+    root.addEventListener('pointerup', function (/** @type {any} */ ev) { finishDrag(ev, false); });
+    root.addEventListener('pointercancel', function (/** @type {any} */ ev) { finishDrag(ev, true); });
     root.addEventListener('click', function (/** @type {any} */ ev) {
+      if (suppressClick) {
+        suppressClick = false;
+        if (suppressTimer) { clearTimeout(suppressTimer); suppressTimer = null; }
+        if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+        if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        return;
+      }
       var t = ev.target && ev.target.closest && ev.target.closest('button'); if (!t) return;
       var act = t.dataset.act; if (!act) return;
       var d = deps();
@@ -2849,7 +3128,14 @@ var TcRunner = (function () {
       if (act === 'skipset' || act === 'skipex') lastSkipAt = Date.now();
       if (act === 'skipset') { var r2 = skipRow(st, i, d); if (r2.ok) { noteEdit('Satz übersprungen: ' + (ex ? ex.name : '')); sync(r2.openFinish); } return; }
       if (act === 'skipex') { var r3 = skipExercise(st, i, d); if (r3.ok) { noteEdit('Übung übersprungen: ' + (ex ? ex.name : '')); sync(r3.openFinish); } return; }
-      if (act === 'swapex') { loadPickerWeek(); ui.addMsg = ''; ui.sheet = 'swap'; ui.swap = { i: i, part: Number(t.dataset.part) || 0 }; ui.swapReason = 'other'; render(); return; }
+      if (act === 'swapex') {
+        loadPickerWeek(); ui.addMsg = ''; ui.sheet = 'swap';
+        var swPart = Number(t.dataset.part) || 0;
+        var swEx = st && st.exercises[i];
+        var swPt = swEx && (swEx.parts[swPart] || swEx.parts[0]);
+        ui.swap = { i: i, part: swPart }; ui.swapReason = 'other'; ui.swapMode = detectSwapMode(swEx, swPt);
+        render(); return;
+      }
       if (act === 'devopen') { ui.dev = { i: i, part: Number(t.dataset.part) || 0, q: '', man: '', linkGym: true }; ui.sheet = 'devpick'; render(); return; }
       if (act === 'devman') { if (!ui.dev) ui.dev = { i: i, part: 0, q: '', man: '', linkGym: true }; ui.dev.man = String(t.dataset.man || ''); render(); return; }
       if (act === 'devpick') {
@@ -2928,11 +3214,6 @@ var TcRunner = (function () {
         var dn = val('tcr-nn'), ds = val('tcr-ns'), dt = val('tcr-nt');
         var gt = gateTexts([dn, dt], ctx.checkText);
         if (gt.blocked) { ui.sheet = 'add'; ui.addMsg = gt.lines.join(' '); ui.draft = { nn: dn, ns: ds, nt: dt }; render(); return; }
-        var addIn = { name: dn, exerciseId: ui.pickName === dn.trim() ? ui.pickId : '' };
-        var addKey = dn.trim().toLowerCase() + '|' + addIn.exerciseId;
-        if (addRepeats(st, addIn, d) && ui.repeatOk !== addKey) { // B7: ask once, then save (the add is never refused)
-          ui.repeatOk = addKey; ui.sheet = 'add'; ui.addMsg = 'Diese Übung wurde diese Woche schon trainiert bzw. für einen anderen Tag geplant. Noch einmal auf „Hinzufügen“ tippen, um sie trotzdem zu speichern.'; ui.draft = { nn: dn, ns: ds, nt: dt }; render(); return;
-        }
         ui.repeatOk = '';
         var made = addExercise(st, { name: dn, sets: Number(ds), note: dt, exerciseId: ui.pickName === dn.trim() ? ui.pickId : '', scheme: ui.addType || 'std' }, d);
         if (made) { ui.sheet = ''; ui.addMsg = ''; save(); noteEdit('Übung hinzugefügt: ' + dn + ' (' + ds + ' Sätze)'); render(); if (made.unmapped) openMap(made, d); }
@@ -3088,10 +3369,10 @@ var TcRunner = (function () {
     /** @type {(()=>boolean)|undefined} */ isPaused: undefined,
     /** @type {(()=>void)|undefined} */ rerender: undefined,
     /** @type {((inp:{gymId?:string, timeBudgetMin?:number|string, readiness?:string}, opts?:{replan?:boolean,force?:boolean})=>void)|undefined} */ setPlanInput: undefined,
-    logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, moveExercise: moveExercise, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
+    logic: { targetText: targetText, finishSummary: finishSummary, finishSummaryHtml: finishSummaryHtml, abortConfirmText: abortConfirmText, prevRoundHtml: prevRoundHtml, moveExercise: moveExercise, reorderExercise: reorderExercise, dropTargetIndex: dropTargetIndex, backfillOrder: backfillOrder, fuArm: fuArm, fuGate: fuGate, fuRun: fuRun, fuLine: fuLine, fuTerminal: fuTerminal, reviewLineOf: reviewLineOf, esc: esc, fmtNum: fmtNum, buildState: buildState, enqueueStart: enqueueStart, activeIdx: activeIdx, activeRow: activeRow, canConfirm: canConfirm, canEdit: canEdit, finishDue: finishDue, checkFinish: checkFinish,
       planListHtml: planListHtml, startPlanGate: startPlanGate, unverifiedHint: unverifiedHint, reportData: reportData, reportHtml: reportHtml, deleteRow: deleteRow, swapExercise: swapExercise, makeSuperset: makeSuperset, allDone: allDone, autoFinish: autoFinish, saveFinish: saveFinish, parseFinishInput: parseFinishInput, confirmRow: confirmRow, skipRow: skipRow, skipExercise: skipExercise, addRow: addRow, startEdit: startEdit,
       cancelEdit: cancelEdit, abortSession: abortSession, reopenSession: reopenSession, gateTexts: gateTexts, loadCap: loadCap, addExercise: addExercise, addRepeats: addRepeats, usedCells: usedCells, setDeviceKnown: setDeviceKnown, restLeft: restLeft, addRest: addRest, weightHint: weightHint, renderHtml: renderHtml, replanHtml: replanHtml, revisionHtml: revisionHtml, llmReviewHtml: llmReviewHtml, sugsHtml: sugsHtml, mmss: mmss,
-      addSchemeShape: addSchemeShape, addSchemeHint: addSchemeHint, ADD_SCHEMES: ADD_SCHEMES, pauseSession: pauseSession, resumePaused: resumePaused, handoffPayload: handoffPayload, handoffDecision: handoffDecision, pausedHtml: pausedHtml, handoffHtml: handoffHtml,
+      addSchemeShape: addSchemeShape, addSchemeHint: addSchemeHint, ADD_SCHEMES: ADD_SCHEMES, SWAP_MODES: SWAP_MODES, detectSwapMode: detectSwapMode, swapModeHint: swapModeHint, pauseSession: pauseSession, resumePaused: resumePaused, handoffPayload: handoffPayload, handoffDecision: handoffDecision, pausedHtml: pausedHtml, handoffHtml: handoffHtml,
       runLoadCheck: runLoadCheck, loadCheckHtml: loadCheckHtml, acceptLoadCheck: acceptLoadCheck, dismissLoadCheck: dismissLoadCheck,
       sharedDeviceAt: sharedDeviceAt, sharedDeviceHint: sharedDeviceHint, deviceNameFor: deviceNameFor, effectiveEquipmentId: effectiveEquipmentId, setPartDevice: setPartDevice, devOptionsFor: devOptionsFor, devListHtml: devListHtml, lastRows: lastRows, splitSuperset: splitSuperset, humanIds: humanIds,
       nlContextOf: nlContextOf, nlOpId: nlOpId, nlClassDe: nlClassDe, nlHandleEnv: nlHandleEnv, nlBudgetMs: nlBudgetMs, nlResultHtml: nlResultHtml, applyNlLocal: applyNlLocal, NL_UNAVAILABLE: NL_UNAVAILABLE }

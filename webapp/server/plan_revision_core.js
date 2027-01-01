@@ -4,6 +4,19 @@
 var PlanRevisionCore = (function () {
   var REVISION_VERSION = 1;
   var MAX_PLANNER_CALLS = 1;
+  var REVISION_MAX_TOTAL_MS = 90000; // AG-02 full daily plan JSON often needs 15-80 s (catalog_core.js); 30 s timed out live
+  var REVISION_MIN_MS = 10000;
+  var REVISION_CEIL_MS = 180000;
+
+  /** Revision budget from a raw Config value: a number in [10 s, 180 s]; missing or invalid -> default (90 s). @param {any} raw @returns {number} */
+  function budgetMs(raw) {
+    if (raw === '' || raw === null || raw === undefined || typeof raw === 'boolean' || raw instanceof Date) return REVISION_MAX_TOTAL_MS;
+    var s = typeof raw === 'string' ? raw.trim().replace(',', '.') : raw;
+    if (s === '') return REVISION_MAX_TOTAL_MS;
+    var n = Number(s);
+    if (!isFinite(n)) return REVISION_MAX_TOTAL_MS;
+    return Math.min(REVISION_CEIL_MS, Math.max(REVISION_MIN_MS, Math.round(n)));
+  }
 
   /** @param {any} result @returns {any} */
   function hardFail(result) {
@@ -174,14 +187,6 @@ var PlanRevisionCore = (function () {
     var ids = rows.map(function (/** @type {any} */ row) { return String(row.exercise_id || ''); });
     if (ids.some(function (/** @type {string} */ id) { return !id; })) return draftFail('EXERCISE_INVALID', 'Eine Übungs-ID fehlt.');
     if (ids.some(function (/** @type {string} */ id, /** @type {number} */ index) { return ids.indexOf(id) !== index; })) return draftFail('EXERCISE_INVALID', 'Eine Übung darf nicht doppelt im Plan stehen.');
-    var dates = source.weekExerciseDates || {};
-    var conflict = ids.some(function (/** @type {string} */ id) {
-      return (dates[id] || []).some(function (/** @type {string} */ d) { return d !== date && d >= weekStart && d <= weekEnd; }) ||
-        (frozen.days || []).some(function (/** @type {any} */ day) {
-          return day.date !== date && day.date >= weekStart && day.date <= weekEnd && (day.exercises || []).some(function (/** @type {any} */ ex) { return ex.exerciseId === id; });
-        });
-    });
-    if (conflict) return draftFail('EXERCISE_CONFLICT', 'Eine Übung wurde in dieser Trainingswoche bereits absolviert oder an einem anderen Tag eingeplant.');
     /** @type {Record<string,string>} */
     var groups = {};
     for (var i = 0; i < rows.length; i++) {
@@ -257,8 +262,8 @@ var PlanRevisionCore = (function () {
 
   return {
     run: run, autoAcceptIds: autoAcceptIds, validationFindings: validationFindings,
-    inputFromDraft: inputFromDraft, dayContext: dayContext, opIdFor: opIdFor,
-    REVISION_VERSION: REVISION_VERSION, MAX_PLANNER_CALLS: MAX_PLANNER_CALLS
+    inputFromDraft: inputFromDraft, dayContext: dayContext, opIdFor: opIdFor, budgetMs: budgetMs,
+    REVISION_VERSION: REVISION_VERSION, MAX_PLANNER_CALLS: MAX_PLANNER_CALLS, REVISION_MAX_TOTAL_MS: REVISION_MAX_TOTAL_MS
   };
 })();
 

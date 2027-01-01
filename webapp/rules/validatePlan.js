@@ -102,25 +102,7 @@ function validatePlan(input, params) {
     }
   }
 
-  // One exercise in at most one session per Friday-Thursday training week, counting already performed dates (ctx.weekExerciseDates).
-  const weekKey = (/** @type {string} */ d) => {
-    const ms = Date.parse(d + 'T00:00:00Z');
-    return new Date(ms - ((new Date(ms).getUTCDay() + 2) % 7) * MS_PER_DAY).toISOString().slice(0, 10);
-  };
-  /** @type {Map<string, string>} */
-  const usedOn = new Map();
-  for (const [id, dates] of Object.entries(ctx.weekExerciseDates || {})) {
-    for (const d of /** @type {string[]} */ (dates)) usedOn.set(id + '|' + weekKey(d), d);
-  }
-  for (const s of plan.sessions) {
-    if (!s.date || !/^\d{4}-\d{2}-\d{2}$/.test(s.date)) continue;
-    for (const ex of s.exercises) {
-      const key = ex.exerciseId + '|' + weekKey(s.date);
-      const other = usedOn.get(key);
-      if (other && other !== s.date) issues.push({ code: 'exercise_repeated_in_week', exercise: ex.exerciseId, msg: `${ex.exerciseId}: planned on ${s.date}, already used on ${other} in the same training week`, msg_de: `${ex.exerciseId}: am ${deDay(s.date)} geplant, in derselben Trainingswoche schon am ${deDay(other)}` });
-      usedOn.set(key, s.date);
-    }
-  }
+  // Exercises may be planned on multiple days of the same training week (muscle rest rules still apply above).
 
   // Session checks: group cap per session (core groups only, like volumeWeek), time, hard preferences.
   const vol = planVolume(plan, map, { ...params, core_groups: ctx.coreGroups });
@@ -141,6 +123,13 @@ function validatePlan(input, params) {
       const budget = ctx.dayBudgetMin && ctx.dayBudgetMin[s.weekday];
       const limit = typeof budget === 'number' ? Math.min(budget, est.cap) : est.cap; // budget never above the cap
       if (est.minutes > limit) issues.push({ code: 'over_time', msg: `${s.weekday}: estimated ${est.minutes} min exceeds ${limit} min`, msg_de: `${dd(s.weekday)}: geschätzt ${de(est.minutes)} Min, erlaubt sind ${de(limit)} Min` });
+      const minRatioRaw = params['time.util.min_ratio'];
+      const minRatio = typeof minRatioRaw === 'number' && Number.isFinite(minRatioRaw)
+        ? Math.max(0, Math.min(1, minRatioRaw)) : 0;
+      const minTarget = Math.round(limit * minRatio * 100) / 100;
+      if (!isDeload && timed.length > 0 && minRatio > 0 && Number.isFinite(limit) && limit > 0 && est.minutes < minTarget - 1e-9) {
+        warnings.push({ code: 'under_time', msg: `${s.weekday}: estimated ${est.minutes} min is below ${minTarget} min (${Math.round(minRatio * 100)}% of ${limit} min)`, msg_de: `${dd(s.weekday)}: geschätzt ${de(est.minutes)} Min, geplant sind ${de(limit)} Min (Ziel mindestens ${de(minTarget)} Min)` });
+      }
     } else {
       issues.push({ code: 'unknown_weekday', msg: `${JSON.stringify(s.weekday)} is not a weekday name`, msg_de: `${JSON.stringify(s.weekday)} ist kein Wochentag` });
     }

@@ -16,10 +16,11 @@
  *  - no applyReadiness, no loads (runner owns both).
  * `input.lowerMuscles` = muscle groups counted as lower body (region label and session type); Config `plan.lower_muscles`, never hard-coded.
  *
- * planWeek plans the week AS A WHOLE from the outlook training days with concrete catalogue exercises: each exercise at most once per
- * Friday-Thursday week, open core-group volume first, least recently used exercises preferred.
- * Preference rules read from `prefs` (Rule_Json): `in_superset:'dumbbell_only'`, `no_superset:true`; Calf Raise <-> Leg Press and
- * Leg Extension/Curl quirks (Gyms.Quirks 'not in superset' / 'nicht im Supersatz') are code rules from data/preferences.md.
+ * planWeek plans the week AS A WHOLE from the outlook training days with concrete catalogue exercises: exercises may repeat across
+ * days of the week (never duplicated in the same session), open core-group volume first, unused and least recently used exercises
+ * preferred, and planned session time utilized up to `time.util.min_ratio` (when configured in RuleParams) without exceeding caps or rest rules.
+ * All pairing and superset rules come from `prefs` (Rule_Json: `in_superset:'dumbbell_only'`, `no_superset:true`, `neverWith:[...]`,
+ * `Rule_Type:'pairing'` with `Rule_Json:{pair:[a,b]}`) and `gyms.Quirks` (clauses mentioning `not in superset` / `nicht im Supersatz`).
  */
 var PlanCore = (function () {
   /** Session_Type enum value (TAB-11/12) the runner logs, derived from the muscles of the day's exercises. */
@@ -64,8 +65,6 @@ var PlanCore = (function () {
   function words(s) { return ' ' + String(s == null ? '' : s).toLowerCase().replace(/^ex_/, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' '; }
   /** like words() but plural-tolerant (Leg curls = Leg Curl), only for equipment name matching. @param {any} s @returns {string} */
   function stemmed(s) { return ' ' + words(s).trim().split(' ').map(function (/** @type {string} */ w) { return w.length > 3 ? w.replace(/s$/, '') : w; }).join(' ') + ' '; }
-  /** Sets one exercise gets at most in the week plan; further volume comes from another exercise. */
-  var MAX_PLAN_SETS = 4;
   /** @param {number} n @returns {number} */
   function r2(n) { return Math.round(n * 100) / 100; }
   /** @param {number} n @returns {string} */
@@ -166,15 +165,50 @@ var PlanCore = (function () {
     });
   }
 
+  /** @param {any} token exercise id or name phrase @param {any} e catalogue entry @returns {boolean} */
+  function matchesExerciseToken(token, e) {
+    var t = String(token == null ? '' : token).trim().toLowerCase();
+    if (!t || !e) return false;
+    if (String(e.id || '').toLowerCase() === t) return true;
+    var st = stemmed(t).trim();
+    return !!st && stemmed(e.canon + ' ' + e.name + ' ' + e.id).indexOf(' ' + st + ' ') >= 0;
+  }
+
+  /** Extract exercise phrases from Gyms.Quirks clauses that prohibit supersets (no hardcoded exercise names). @param {any} gym @returns {string[]} */
+  function gymNoSupersetTokens(gym) {
+    var raw = String((gym && gym.Quirks) || '');
+    if (!raw) return [];
+    /** @type {string[]} */ var out = [];
+    raw.split(/[;\n]+/).forEach(function (clause) {
+      var lc = clause.toLowerCase();
+      if (!/not in superset|nicht im supersatz/.test(lc)) return;
+      var cleaned = lc
+        .replace(/not in superset|nicht im supersatz/g, ' ')
+        .replace(/\b(are|is|sind|ist|bitte|nie|never|nicht|keine|kein|no|in|im|zu|als|nur|only)\b/g, ' ');
+      cleaned.split(/[,/|():]+|\b(?:and|und|or|oder)\b/).forEach(function (part) {
+        var p = part.replace(/[^a-z0-9äöüß]+/gi, ' ').trim();
+        if (p.length >= 3) out.push(p);
+      });
+    });
+    return out;
+  }
+
   /** @param {any} a catalogue entry @param {any} b catalogue entry @param {any[]} prefs @param {any} gym @returns {boolean} both may share one superset (preferences, gym quirks) */
   function supersetAllowed(a, b, prefs, gym) {
     var banned = prefs.some(function (p) {
-      return p.Priority === 'hard' && !!p.Rule_Json && [a, b].some(function (e) {
+      if (p.Priority !== 'hard' || !p.Rule_Json) return false;
+      if (Array.isArray(p.Rule_Json.neverWith)) {
+        if (inScope(p, a) && p.Rule_Json.neverWith.some(function (/** @type {any} */ tok) { return matchesExerciseToken(tok, b); })) return true;
+        if (inScope(p, b) && p.Rule_Json.neverWith.some(function (/** @type {any} */ tok) { return matchesExerciseToken(tok, a); })) return true;
+      }
+      return [a, b].some(function (e) {
         return inScope(p, e) && ((p.Rule_Json.in_superset === 'dumbbell_only' && e.eqType !== 'dumbbell') || p.Rule_Json.no_superset === true);
       });
     });
-    var quirk = /not in superset|nicht im supersatz/.test(String((gym && gym.Quirks) || '').toLowerCase());
-    return !banned && [a, b].every(function (e) { return e.supersetEligible && !(quirk && /leg (extension|curl)/.test(words(e.canon + ' ' + e.id))); });
+    var quirkTokens = gymNoSupersetTokens(gym);
+    return !banned && [a, b].every(function (e) {
+      return e.supersetEligible && !quirkTokens.some(function (tok) { return matchesExerciseToken(tok, e); });
+    });
   }
 
   /**
@@ -340,13 +374,9 @@ var PlanCore = (function () {
         if (Number(o.minutes) > 0 && Number(base.minutes) > 0 && Number(o.minutes) !== Number(base.minutes)) kinds.push('Zeitbudget');
       }
       var copy = Object.assign({}, d);
-      // F5: a fixed exercise already performed on another day of this week breaks the once-per-week rule (the accept check cannot see later logs)
-      var performedIds = d.exercises.map(function (/** @type {any} */ e) { return String(e.exerciseId); }).filter(function (/** @type {string} */ id) { return (done[id] || []).some(function (/** @type {string} */ x) { return x !== date; }); });
       if (kinds.length) conflicts.push({ code: 'fixed_day_conflict', msg: 'Übernommener Plan am ' + date + ' passt nicht mehr zum Ausblick (' + kinds.join(', ') + ' geändert); der Tag bleibt unverändert, bitte prüfen.' });
-      if (performedIds.length) { kinds.push('Übung'); conflicts.push({ code: 'fixed_day_performed', msg: 'Übernommener Plan am ' + date + ' enthält bereits absolvierte Übungen (' + performedIds.join(', ') + '); der Tag bleibt unverändert, bitte prüfen.' }); }
       if (kinds.length) copy.conflict = kinds; else delete copy.conflict;
       fixed.push(copy);
-      d.exercises.forEach(function (/** @type {any} */ e) { reservedIds.push(String(e.exerciseId)); });
       // today's fixed day: sets already logged today are counted by planWeek from the log, so its planned targets would count twice
       if (date === from && weekRows.some(function (/** @type {any} */ r) { return isoDay(r.Date) === date; })) return;
       Object.keys(d.targets || {}).forEach(function (g) { fixedTargets[g] = (fixedTargets[g] || 0) + (Number(d.targets[g]) || 0); });
@@ -446,9 +476,11 @@ var PlanCore = (function () {
   /**
    * Plan the WHOLE week from the outlook with concrete catalogue exercises. `input.weekPlan` = training days ([{date,gymId,minutes}]);
    * `input.date` is the reference day - days before it are already logged (their volume is in weekRows), so only the remaining days are
-   * planned. The open muscle gaps (corridor target capped at the week cap, minus logged volume) are filled largest first: each exercise
-   * on at most one day of the Friday-Thursday week, gym equipment, exclusions, time budget, session/week caps and hard rest rules
-   * respected, least recently used exercises first. Unreachable volume is reported as `week_gap_open`.
+   * planned. The open muscle gaps (corridor target capped at the week cap, minus logged volume) are filled largest first; exercises
+   * may repeat on different days of the week (never duplicated in the same session), preferring unused and least recently used
+   * exercises. A second pass utilizes the remaining planned session time up to `time.util.min_ratio` (when set in RuleParams) respecting gym
+   * equipment, exclusions, time budget, session/week caps and hard rest rules. Unreachable volume is reported as `week_gap_open`,
+   * under-utilized sessions as `session_under_time`.
    * Pure + deterministic (same input, same week plan).
    *
    * @param {any} input date, weekPlan, weekRows, recentRows, exercises, exerciseMuscle, prefs, gyms, gymEquipment, coreGroups, muscleGroups, rules, aliasMap?, reservedIds?
@@ -543,8 +575,10 @@ var PlanCore = (function () {
       restHoursOf[fk] = rh;
     });
 
-    // --- concrete exercises per day: close the largest open group gap first; every exercise on at most one day of the week ---
-    var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
+    // --- concrete exercises per day: close the largest open group gap first; exercises may repeat across different days ---
+    var sessCap = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : Infinity;
+    var maxPlanSetsRaw = params['plan.max_sets'];
+    var maxPlanSets = typeof maxPlanSetsRaw === 'number' && Number.isFinite(maxPlanSetsRaw) && maxPlanSetsRaw >= 1 ? Math.floor(maxPlanSetsRaw) : Infinity;
     /** @param {string} g @returns {number} hard upper bound of the group's week volume */
     var weekMax = function (g) {
       var capKey = 'cap.week.' + g.toLowerCase().replace(/ /g, '_');
@@ -552,7 +586,7 @@ var PlanCore = (function () {
       var max = typeof params['corridor.ok.max'] === 'number' ? params['corridor.ok.max'] : params['corridor.target.max'];
       return typeof max === 'number' ? max : Infinity;
     };
-    var reserved = new Set((input.reservedIds || []).map(String)); // exercises other days of this week already hold
+    var reservedArr = (input.reservedIds || []).map(String); // preferred-last ids from fixed days (not excluded)
     /** @type {Record<string,string>} */ var lastUsed = {};
     var recent = performed(input.recentRows || [], aliasMap, cat).done;
     Object.keys(recent).forEach(function (id) { lastUsed[id] = recent[id].filter(function (d) { return d < date; }).sort().pop() || ''; });
@@ -602,9 +636,15 @@ var PlanCore = (function () {
         return others.every(function (o) { return Math.abs(ms - o) / 3600000 >= rh; });
       });
     }
+    var defRepMin = typeof params['plan.default_rep_min'] === 'number' && params['plan.default_rep_min'] > 0 ? Math.floor(params['plan.default_rep_min']) : null;
+    var defRepMax = typeof params['plan.default_rep_max'] === 'number' && params['plan.default_rep_max'] > 0 ? Math.floor(params['plan.default_rep_max']) : null;
+    var defRirMin = typeof params['rir.multi.min'] === 'number' ? params['rir.multi.min'] : null;
+    var defRirMax = typeof params['rir.multi.max'] === 'number' ? params['rir.multi.max'] : defRirMin;
+    var defTargetRir = defRirMin !== null ? (defRirMax !== null && defRirMax !== defRirMin ? defRirMin + '-' + defRirMax : String(defRirMin)) : '';
+    var defRestSec = typeof params['plan.default_rest_sec'] === 'number' && params['plan.default_rest_sec'] > 0 ? Math.floor(params['plan.default_rest_sec']) : null;
     /** @param {any} e @param {number} sets @returns {any} */
     function entryOf(e, sets) {
-      return { exerciseId: e.id, sets: sets, kind: e.indirect.length ? 'multi' : 'iso', supersetGroup: null, repMin: 8, repMax: 12, targetRir: '1-2', restSec: 120, structure: 'straight' };
+      return { exerciseId: e.id, sets: sets, kind: e.indirect.length ? 'multi' : 'iso', supersetGroup: null, repMin: defRepMin, repMax: defRepMax, targetRir: defTargetRir, restSec: defRestSec, structure: 'straight' };
     }
     /** @param {any} e @param {number} sets @returns {void} */
     function book(e, sets) {
@@ -612,9 +652,11 @@ var PlanCore = (function () {
       e.indirect.forEach(function (/** @type {string} */ g) { weekPlanned[g] = (weekPlanned[g] || 0) + sets * indW; });
     }
     var candidates = Object.keys(cat).sort().map(function (id) { return cat[id]; })
-      .filter(function (e) { return e.mapped && e.direct.length > 0 && !excluded(prefs, e) && !reserved.has(e.id); });
+      .filter(function (e) { return e.mapped && e.direct.length > 0 && !excluded(prefs, e); });
     /** @param {any} e @returns {string} '' or the day this exercise was already performed this week */
     function doneOn(e) { return (history.done[e.id] || []).slice().sort()[0] || ''; }
+    /** @param {any} day @param {string} id @returns {boolean} */
+    function inDay(day, id) { return day.exercises.some(function (/** @type {any} */ x) { return x.exerciseId === id; }); }
     /** @param {string} g @returns {boolean} one more set for a planned exercise, else a new one on the emptiest day */
     function grow(g) {
       var gap = need[g] - (weekPlanned[g] || 0);
@@ -622,7 +664,7 @@ var PlanCore = (function () {
         var list = days[i].exercises;
         for (var k = 0; k < list.length; k++) {
           var e0 = cat[list[k].exerciseId];
-          if (e0.direct.indexOf(g) < 0 || list[k].sets >= MAX_PLAN_SETS) continue;
+          if (e0.direct.indexOf(g) < 0 || list[k].sets >= maxPlanSets) continue;
           var next = list.map(function (x, n) { return n === k ? Object.assign({}, x, { sets: x.sets + 1 }) : x; });
           if (!fits(days[i], e0, next, 1)) continue;
           days[i].exercises = next;
@@ -630,13 +672,14 @@ var PlanCore = (function () {
           return true;
         }
       }
-      var used = new Set();
+      var used = new Set(reservedArr);
       days.forEach(function (d) { d.exercises.forEach(function (x) { used.add(x.exerciseId); }); });
       /** @param {any} e @returns {number} */
       var coverage = function (e) { return e.direct.filter(function (/** @type {string} */ m) { return need[m] - (weekPlanned[m] || 0) > 0; }).length; };
-      var ranked = candidates.filter(function (e) { return !used.has(e.id) && e.direct.indexOf(g) >= 0; }).sort(function (a, b) {
+      var ranked = candidates.filter(function (e) { return e.direct.indexOf(g) >= 0; }).sort(function (a, b) {
+        var ua = used.has(a.id) || doneOn(a) ? 1 : 0, ub = used.has(b.id) || doneOn(b) ? 1 : 0;
         var fa = lastUsed[a.id] || '', fb = lastUsed[b.id] || '';
-        return (doneOn(a) ? 0 : 1) - (doneOn(b) ? 0 : 1) || (fa < fb ? -1 : fa > fb ? 1 : 0) || (b.anchor ? 1 : 0) - (a.anchor ? 1 : 0) || coverage(b) - coverage(a) || (a.id < b.id ? -1 : 1);
+        return ua - ub || (fa < fb ? -1 : fa > fb ? 1 : 0) || (b.anchor ? 1 : 0) - (a.anchor ? 1 : 0) || coverage(b) - coverage(a) || (a.id < b.id ? -1 : 1);
       });
       var load = function (/** @type {any} */ d) { var t = timeOf(d, d.exercises); return d.exercises.length ? t.minutes / t.limit : 0; };
       var order = days.slice().sort(function (a, b) { return load(a) - load(b) || (a.date < b.date ? -1 : 1); });
@@ -647,8 +690,7 @@ var PlanCore = (function () {
           var gymRow = (input.gyms || []).filter(function (/** @type {any} */ x) { return String(x.Gym_ID) === day.gymId; })[0] || null;
           for (var c = 0; c < ranked.length; c++) {
             var e = ranked[c];
-            // work already performed this week stays on its day
-            if (doneOn(e) && doneOn(e) !== day.date) continue;
+            if (inDay(day, e.id)) continue;
             if (!availability(e, gymRow, input.gymEquipment || []).ok || !rested(day, e)) continue;
             var add = day.exercises.concat([entryOf(e, sets)]);
             if (!fits(day, e, add, sets)) continue;
@@ -672,6 +714,100 @@ var PlanCore = (function () {
       var left = need[g] - (weekPlanned[g] || 0);
       if (left >= 1 - 1e-9) warnings.push({ code: 'week_gap_open', msg: g + ': ' + d2(left) + ' Sätze des Wochenziels bleiben offen (keine weitere passende Übung, Zeitbudget, Ruhezeit oder Obergrenze)' });
     });
+
+    // --- Pass 2: utilize planned session time (round-robin, honoring caps, rest rules and RPE volume reduction) ---
+    var minUtilRaw = params['time.util.min_ratio'];
+    var minUtil = typeof minUtilRaw === 'number' && Number.isFinite(minUtilRaw) ? Math.max(0, Math.min(1, minUtilRaw)) : 0;
+    var targetMax = typeof params['corridor.target.max'] === 'number' ? params['corridor.target.max'] : (typeof params['corridor.ok.max'] === 'number' ? params['corridor.ok.max'] : targetMin);
+    if (minUtil > 0 && rpeMod === 0) {
+      var hasRoom = function (/** @type {string} */ g, /** @type {number} */ ceiling) {
+        return Math.min(ceiling, weekMax(g)) - ((weekVol.byGroup[g] || 0) + (weekPlanned[g] || 0));
+      };
+      var canFitWithCeiling = function (/** @type {any} */ day, /** @type {any} */ e, /** @type {any[]} */ list, /** @type {number} */ add, /** @type {number} */ ceiling) {
+        if (!fits(day, e, list, add)) return false;
+        return e.direct.concat(e.indirect).every(function (/** @type {string} */ g) {
+          if (coreGroups.length && coreGroups.indexOf(g) < 0) return true;
+          var n = add * (e.direct.indexOf(g) >= 0 ? 1 : indW);
+          return (weekVol.byGroup[g] || 0) + (weekPlanned[g] || 0) + n <= Math.min(ceiling, weekMax(g)) + 1e-9;
+        });
+      };
+      var fillOneStep = function (/** @type {any} */ day, /** @type {number} */ ceiling) {
+        var gymRow = (input.gyms || []).filter(function (/** @type {any} */ x) { return String(x.Gym_ID) === day.gymId; })[0] || null;
+        var usedInWeek = new Set(reservedArr);
+        days.forEach(function (d) { d.exercises.forEach(function (x) { usedInWeek.add(x.exerciseId); }); });
+        var groupRoom = function (/** @type {any} */ e) {
+          var best = -Infinity;
+          e.direct.forEach(function (/** @type {string} */ g) {
+            if (coreGroups.length && coreGroups.indexOf(g) < 0) return;
+            var r = hasRoom(g, ceiling);
+            if (r > best) best = r;
+          });
+          return best === -Infinity ? 0 : best;
+        };
+        var newCands = candidates.filter(function (e) {
+          return !inDay(day, e.id) && availability(e, gymRow, input.gymEquipment || []).ok && rested(day, e);
+        }).sort(function (a, b) {
+          var ra = groupRoom(a), rb = groupRoom(b);
+          var ua = usedInWeek.has(a.id) || doneOn(a) ? 1 : 0, ub = usedInWeek.has(b.id) || doneOn(b) ? 1 : 0;
+          var fa = lastUsed[a.id] || '', fb = lastUsed[b.id] || '';
+          return rb - ra || ua - ub || (fa < fb ? -1 : fa > fb ? 1 : 0) || (b.anchor ? 1 : 0) - (a.anchor ? 1 : 0) || (a.id < b.id ? -1 : 1);
+        });
+        for (var sTry = 3; sTry >= 2; sTry--) {
+          for (var ci = 0; ci < newCands.length; ci++) {
+            var ec = newCands[ci];
+            var addList = day.exercises.concat([entryOf(ec, sTry)]);
+            if (!canFitWithCeiling(day, ec, addList, sTry, ceiling)) continue;
+            day.exercises = addList;
+            book(ec, sTry);
+            return true;
+          }
+        }
+        var existingIdx = day.exercises.map(function (x, idx) { return { x: x, idx: idx, e: cat[x.exerciseId] }; })
+          .filter(function (it) { return it.x.sets < maxPlanSets && it.e; })
+          .sort(function (a, b) { return groupRoom(b.e) - groupRoom(a.e) || a.x.sets - b.x.sets || (a.e.id < b.e.id ? -1 : 1); });
+        for (var ei = 0; ei < existingIdx.length; ei++) {
+          var item = existingIdx[ei];
+          var nextList = day.exercises.map(function (x, n) { return n === item.idx ? Object.assign({}, x, { sets: x.sets + 1 }) : x; });
+          if (!canFitWithCeiling(day, item.e, nextList, 1, ceiling)) continue;
+          day.exercises = nextList;
+          book(item.e, 1);
+          return true;
+        }
+        for (var ci1 = 0; ci1 < newCands.length; ci1++) {
+          var ec1 = newCands[ci1];
+          var addList1 = day.exercises.concat([entryOf(ec1, 1)]);
+          if (!canFitWithCeiling(day, ec1, addList1, 1, ceiling)) continue;
+          day.exercises = addList1;
+          book(ec1, 1);
+          return true;
+        }
+        return false;
+      };
+      var fillPhase = function (/** @type {number} */ ceiling) {
+        /** @type {Record<string,boolean>} */ var stuck = {};
+        for (var guard2 = 0; guard2 < 500; guard2++) {
+          var pick = days.filter(function (d) {
+            if (stuck[d.date]) return false;
+            var t = timeOf(d, d.exercises);
+            return Number.isFinite(t.limit) && t.limit > 0 && t.minutes < t.limit * minUtil - 1e-9;
+          }).sort(function (a, b) {
+            var ta = timeOf(a, a.exercises), tb = timeOf(b, b.exercises);
+            return (ta.minutes / ta.limit) - (tb.minutes / tb.limit) || (a.date < b.date ? -1 : 1);
+          })[0];
+          if (!pick) break;
+          if (!fillOneStep(pick, ceiling)) stuck[pick.date] = true;
+        }
+      };
+      fillPhase(targetMax);
+      fillPhase(Infinity);
+      days.forEach(function (day) {
+        var endT = timeOf(day, day.exercises);
+        var minTarget = endT.limit * minUtil;
+        if (day.exercises.length > 0 && Number.isFinite(endT.limit) && endT.limit > 0 && endT.minutes < minTarget - 1e-9) {
+          warnings.push({ code: 'session_under_time', msg: day.date + ': geschätzt ' + d2(endT.minutes) + ' min von ' + d2(endT.limit) + ' min genutzt (Ziel mindestens ' + d2(minTarget) + ' min; keine weitere Übung/Satz passt unter Zeit-, Ruhezeit- oder Volumen-Obergrenze)' });
+        }
+      });
+    }
 
     days.forEach(function (day) {
       day.estMin = day.exercises.length ? timeOf(day, day.exercises).minutes : 0;
@@ -708,10 +844,11 @@ var PlanCore = (function () {
     var vParams = Object.assign({}, params, { core_groups: coreGroups });
     if (typeof params['indirect.weight'] !== 'number') return fail('RuleParams "indirect.weight" fehlt im Sheet (kein Default im Code).');
     var indW = params['indirect.weight']; // RuleParams only, never hard-coded
-    // P8: a top set needs at least `backoff.sets` back-off sets (default 3, user rule) and its reps sit in top.reps.min..max (default 3-5)
-    var minTopSets = 1 + (typeof params['backoff.sets'] === 'number' ? Math.max(3, params['backoff.sets']) : 3);
-    var topRepsMin = typeof params['top.reps.min'] === 'number' ? params['top.reps.min'] : 3;
-    var topRepsMax = typeof params['top.reps.max'] === 'number' ? params['top.reps.max'] : 5;
+    // P8: a top set needs at least `backoff.sets` back-off sets and its reps sit in top.reps.min..max (all from RuleParams; no hidden defaults)
+    var backoffSetsRaw = params['backoff.sets'];
+    var minTopSets = typeof backoffSetsRaw === 'number' && Number.isFinite(backoffSetsRaw) && backoffSetsRaw >= 1 ? 1 + Math.floor(backoffSetsRaw) : 1;
+    var topRepsMin = typeof params['top.reps.min'] === 'number' ? params['top.reps.min'] : null;
+    var topRepsMax = typeof params['top.reps.max'] === 'number' ? params['top.reps.max'] : null;
 
     // --- exercise map for the rules + week volume (needed before the session pick: the rotation-complete gap pick reads them) ---
     /** @type {Record<string, any>} */ var exerciseMap = {};
@@ -789,19 +926,15 @@ var PlanCore = (function () {
       : Array.isArray(input.weekPlan) && input.weekPlan.length ? planWeek(weekInput, params) : null;
     var days = (weekPlanRes && weekPlanRes.ok && weekPlanRes.days) || [];
     var dayEntry = days.filter(function (/** @type {any} */ d) { return d.date === date; })[0] || null;
-    /** @type {string[]} */ var laterIds = []; // exercises the later days of this week already hold
-    days.forEach(function (/** @type {any} */ d) { if (d.date > date) d.exercises.forEach(function (/** @type {any} */ x) { laterIds.push(String(x.exerciseId)); }); });
     var history = performed((input.weekRows || []).filter(function (/** @type {any} */ r) { return rules.weekOf(isoDay(r.Date)) === weekStart; }), input.aliasMap || {}, cat);
-    /** Exercises of other days of this week (performed or still planned): never offered for today. */
-    var reserved = new Set(laterIds.concat(Object.keys(history.done).filter(function (id) { return history.done[id].indexOf(date) < 0; })));
     if (!dayEntry) {
-      weekPlanRes = planWeek(Object.assign({}, weekInput, { weekPlan: [{ date: date, gymId: input.gymId, minutes: input.timeBudgetMin }], reservedIds: laterIds }), params);
+      weekPlanRes = planWeek(Object.assign({}, weekInput, { weekPlan: [{ date: date, gymId: input.gymId, minutes: input.timeBudgetMin }] }), params);
       if (!weekPlanRes.ok) return fail(weekPlanRes.err);
       dayEntry = weekPlanRes.days[0];
     }
     (weekPlanRes.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push(w); });
     if (!dayEntry.exercises.length && (dayEntry.unresolved === true || dayEntry.missed === true)) return fail('Der ' + date + ' ist vergangen' + (dayEntry.unresolved === true ? ' und wurde bereits trainiert (Übungen nicht dem Katalog zugeordnet)' : ' und wurde nicht trainiert') + '; es gibt keinen Plan mehr für diesen Tag');
-    if (!dayEntry.exercises.length) return fail('Keine verfügbaren Übungen für den ' + date + ' (Gym-Ausstattung, Zeitbudget, Ruhezeiten und bereits verplante Übungen prüfen)');
+    if (!dayEntry.exercises.length) return fail('Keine verfügbaren Übungen für den ' + date + ' (Gym-Ausstattung, Zeitbudget und Ruhezeiten prüfen)');
 
     // --- internal item list ---
     /** @type {any[]} */ var items = dayEntry.exercises.map(function (/** @type {any} */ x, /** @type {number} */ i) {
@@ -814,7 +947,7 @@ var PlanCore = (function () {
     // learned substitution preferences (validated by Api_learning)
     (input.substitutions || []).forEach(function (/** @type {any} */ sub) {
       var c = cat[String(sub.to)], from = String(sub.from);
-      if (!c || !c.mapped || reserved.has(c.id) || excluded(prefs, c) || !availability(c, gym, gymEq).ok) return;
+      if (!c || !c.mapped || excluded(prefs, c) || !availability(c, gym, gymEq).ok) return;
       if (items.some(function (it) { return it.exerciseId === c.id; })) {
         // the replacement is already planned today: the disliked exercise just drops out
         items = items.filter(function (it) { return it.exerciseId !== from; });
@@ -880,7 +1013,7 @@ var PlanCore = (function () {
       if (need && allowGrow && !it.group) { // growth: only whole-session time limit + week corridor decide (a superset member stays as is)
         var tCapG = rules.estimateMinutes({ plan: { exercises: [] }, weekday: weekday }, params).cap;
         var tLimitG = Math.min(typeof input.timeBudgetMin === 'number' ? input.timeBudgetMin : tCapG, tCapG);
-        var sessCapG = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : 11;
+        var sessCapG = typeof params['session.group_cap'] === 'number' ? params['session.group_cap'] : Infinity;
         var minBefore = minutesOf(items), volBefore = planVol(items);
         var sets0 = it.sets;
         it.sets += need;
@@ -900,6 +1033,7 @@ var PlanCore = (function () {
     }
     /** @param {any} it */
     function clampTopReps(it) {
+      if (topRepsMin === null || topRepsMax === null) return;
       var fits = it.repMin && it.repMin <= topRepsMax; // a template range above the top-set window (8-12) restarts at the window, never collapses to its upper edge
       var lo = fits ? Math.max(it.repMin, topRepsMin) : topRepsMin;
       var hi = fits && it.repMax ? Math.min(Math.max(it.repMax, lo), topRepsMax) : topRepsMax;
@@ -955,16 +1089,21 @@ var PlanCore = (function () {
         if (m.length > 1) warnings.push({ code: 'superset_dissolved', msg: 'Supersatz ' + tag + ' aufgelöst (Präferenz/Gerätefakt): ' + m.map(function (x) { return x.e.name; }).join(' + ') });
       });
     }
-    /** Calf Raise always pairs with Leg Press when Leg Press is in the session (data/preferences.md 25.10./27.10.2026). */
-    function pairCalfLegPress() {
-      var calf = items.filter(function (it) { return words(it.e.canon).indexOf(' calf raise') >= 0 || words(it.e.canon).indexOf(' calf raises') >= 0; })[0];
-      var lp = items.filter(function (it) { return words(it.e.canon).indexOf(' leg press ') >= 0 && !it.unavailable; })[0];
-      if (!calf || !lp || calf.unavailable || (calf.group && calf.group === lp.group)) return;
-      [calf, lp].forEach(function (x) {
-        if (x.group) items.forEach(function (o) { if (o !== x && o.group === x.group && items.filter(function (z) { return z.group === x.group; }).length === 2) o.group = null; });
-        x.group = null;
+    /** Apply active `pairing` Preferences rules (`Rule_Json: { pair: [tokenA, tokenB] }`) instead of hardcoded exercise pairings. */
+    function applyPairingPrefs() {
+      var pairN = 0;
+      prefs.forEach(function (p) {
+        if (p.Rule_Type !== 'pairing' || !p.Rule_Json || !Array.isArray(p.Rule_Json.pair) || p.Rule_Json.pair.length !== 2) return;
+        var a = items.filter(function (it) { return !it.unavailable && matchesExerciseToken(p.Rule_Json.pair[0], it.e); })[0];
+        var b = items.filter(function (it) { return it !== a && !it.unavailable && matchesExerciseToken(p.Rule_Json.pair[1], it.e); })[0];
+        if (!a || !b || (a.group && a.group === b.group) || !pairOk(a, b)) return;
+        [a, b].forEach(function (x) {
+          if (x.group) items.forEach(function (o) { if (o !== x && o.group === x.group && items.filter(function (z) { return z.group === x.group; }).length === 2) o.group = null; });
+          x.group = null;
+        });
+        pairN++;
+        a.group = b.group = 'PR' + pairN;
       });
-      calf.group = lp.group = 'CL';
     }
 
     // --- availability + swap proposals ---
@@ -978,7 +1117,7 @@ var PlanCore = (function () {
         warnings.push({ code: 'rest_block_item', msg: it.e.name + ': ' + restWhy });
         var restInPlan = new Set(items.map(function (/** @type {any} */ x) { return x.exerciseId; }));
         var restCands = Object.keys(cat).map(function (/** @type {string} */ id) { return cat[id]; }).filter(function (/** @type {any} */ c) {
-          if (c.id === it.exerciseId || restInPlan.has(c.id) || reserved.has(c.id) || !c.mapped || !c.direct.length) return false;
+          if (c.id === it.exerciseId || restInPlan.has(c.id) || !c.mapped || !c.direct.length) return false;
           if (restWhyOf(c)) return false; // alternatives of a resting muscle group are blocked too
           if (!availability(c, gym, gymEq).ok) return false;
           if (it.group) return items.filter(function (/** @type {any} */ m) { return m.group === it.group && m !== it; }).every(function (/** @type {any} */ m) { return pairOk({ e: c }, m); });
@@ -1003,7 +1142,7 @@ var PlanCore = (function () {
       it.unavailable = true; it.unavailableWhy = av.why;
       var inPlan = new Set(items.map(function (x) { return x.exerciseId; }));
       var cands = Object.keys(cat).map(function (id) { return cat[id]; }).filter(function (c) {
-        if (c.id === it.exerciseId || inPlan.has(c.id) || reserved.has(c.id) || !c.mapped || !c.direct.length || groupSet({ e: c }) !== groupSet(it)) return false;
+        if (c.id === it.exerciseId || inPlan.has(c.id) || !c.mapped || !c.direct.length || groupSet({ e: c }) !== groupSet(it)) return false;
         if (restWhyOf(c)) return false; // never propose an alternative of a muscle group that is resting
         if (!availability(c, gym, gymEq).ok) return false;
         if (it.group) return items.filter(function (m) { return m.group === it.group && m !== it; }).every(function (m) { return pairOk({ e: c }, m); });
@@ -1042,7 +1181,7 @@ var PlanCore = (function () {
       it.exerciseId = p.to; it.e = cat[p.to]; it.unavailable = false; it.unavailableWhy = ''; p.applied = true;
     });
     dissolveInvalid();
-    pairCalfLegPress();
+    applyPairingPrefs();
 
     // --- time model ---
     /** @param {any[]} list */
@@ -1210,7 +1349,7 @@ var PlanCore = (function () {
     });
     var plan = { sessionType: sessionType, unitType: unitType, gymId: input.gymId, date: date, timeBudgetMin: input.timeBudgetMin, exercises: planEx };
 
-    // --- validate (volume of the applied plan on top of the logged week, one exercise per week) ---
+    // --- validate (volume of the applied plan on top of the logged week, time utilization) ---
     var vp = rules.validatePlan({ plan: { sessions: [{ date: date, weekday: weekday, exercises: timed(items).map(function (e) { return Object.assign({}, e, { kind: e.kind, supersetGroup: e.supersetGroup }); }) }] },
       ctx: { exerciseMap: exerciseMap, coreGroups: coreGroups, weekVolume: weekVol.byGroup, weekExerciseDates: history.done, preferences: prefs, restBlocked: restBlocked, dayBudgetMin: { [weekday]: budget } } }, params);
     (vp.warnings || []).forEach(function (/** @type {any} */ w) { warnings.push({ code: w.code, msg: w.msg_de || w.msg }); }); // msg shown to the user = the German text; the raw English msg stays in vp.warnings

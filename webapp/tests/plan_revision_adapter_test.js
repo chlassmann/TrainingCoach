@@ -94,7 +94,7 @@ test('adapter: AG-02 output is converted, deterministically rebuilt and cached w
   assert.strictEqual(plannerDeps[0].maxRepairs, 0);
   assert.strictEqual(plannerDeps[0].allowFallback, false);
   assert.strictEqual(plannerDeps[0].sync, true);
-  assert.strictEqual(plannerDeps[0].maxTotalMs, 30000);
+  assert.strictEqual(plannerDeps[0].maxTotalMs, 90000);
   assert.strictEqual(rawParams[0].findings[0].rule, 'Aktueller-Entwurf');
   assert.strictEqual(rawParams[0].findings[1].rule, 'P2');
   assert.strictEqual(planInputs[0].frozenWeek.days[0].date, '2026-12-19');
@@ -213,6 +213,37 @@ test('adapter (D205): a deviation (different gym) still reviews', () => {
   const out = ctx.ApiPlan_run_({}, { date: '2026-12-19', readiness: 'B2', gymId: 'GYM_b', gate: {} });
   assert.notStrictEqual(out.llmReview && out.llmReview.reason, 'no_deviation');
   assert.ok(out.revision || out.llmReview);
+});
+
+test('adapter: plan.revision_budget_ms overrides AG-02 budget and clamps to [10 s, 180 s]', () => {
+  assert.strictEqual(PlanRevisionCore.budgetMs(undefined), 90000);
+  assert.strictEqual(PlanRevisionCore.budgetMs(''), 90000);
+  assert.strictEqual(PlanRevisionCore.budgetMs('   '), 90000);
+  assert.strictEqual(PlanRevisionCore.budgetMs(new Date('2026-01-01T00:00:00Z')), 90000);
+  assert.strictEqual(PlanRevisionCore.budgetMs('abc'), 90000);
+  assert.strictEqual(PlanRevisionCore.budgetMs('5000'), 10000);
+  assert.strictEqual(PlanRevisionCore.budgetMs('120000,4'), 120000);
+  assert.strictEqual(PlanRevisionCore.budgetMs('999999'), 180000);
+  /** @type {any[]} */ const plannerDeps = [];
+  const draft = { scope: 'daily', schemaV: 1, sessions: [{ date: '2026-12-19', type: 'Push', gym: 'GYM_a', rows: [{ exercise_id: 'EX_bench', sets: 2, reps: '6-8' }] }] };
+  const ctx = load({
+    ApiConfig_read_: () => ({ 'plan.revision_budget_ms': '125000' }),
+    PlanCore: { planDay: () => planResult({ source: 'template' }) },
+    ApiJobs_loadRaw_: (/** @type {any} */ ss, /** @type {any} */ params) => ({ raw: { date: params.date, params: {}, prefs: [], exercises: [], muscles: [], templates: [] } }),
+    AgentsCore: {
+      assembleDailyInput: (/** @type {any} */ raw) => raw,
+      runPlanner: (/** @type {string} */ scope, /** @type {any} */ input, /** @type {any} */ deps) => {
+        plannerDeps.push(deps);
+        return { ok: true, proposal: { payload: { plan: draft }, summary_de: 'Überarbeitet' }, usage: { calls: 1 } };
+      }
+    }
+  });
+  ctx.ApiPlan_dedupCached_ = () => null;
+  ctx.ApiPlan_dedupRemember_ = () => true;
+  const b = { input: { templates: [], accepted: [] }, params: {}, gymId: 'GYM_a', budget: 60 };
+  const out = ctx.ApiPlan_llmRevision_({}, b, { date: '2026-12-19', readiness: 'B2' }, planResult(), { findings: [] }, {}, 'OP_pr-budget-ag02');
+  assert.strictEqual(out.ok, true);
+  assert.strictEqual(plannerDeps[0].maxTotalMs, 125000);
 });
 
 if (failed) process.exitCode = 1;

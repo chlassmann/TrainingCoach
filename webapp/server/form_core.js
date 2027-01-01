@@ -43,14 +43,21 @@ var FormCore = (function () {
     (input.equipmentCatalog || []).forEach(function (/** @type {any} */ r) {
       if (r && r.Equipment_ID && D && D.truthy(r.Active)) catById[String(r.Equipment_ID)] = D.catalogView(r);
     });
+    /** @type {Record<string, boolean>} */ var allMans = {};
+    Object.keys(catById).forEach(function (eqId) {
+      var man = String(catById[eqId].manufacturer || '').trim();
+      if (man) allMans[man] = true;
+    });
     /** @type {Record<string, any[]>} */ var devicesByGym = {};
     gymEq.forEach(function (/** @type {any} */ r) {
       var eq = String(r.Equipment_ID || '');
       if (!eq || !D || String(r.Present || '').toLowerCase() !== 'yes') return;
       if (!String(r.Gym_ID || '') || !catById[eq]) return;
       var c = catById[eq];
-      var label = (String(c.manufacturer || '') + ' ' + String(c.model || '')).trim();
-      (devicesByGym[String(r.Gym_ID)] = devicesByGym[String(r.Gym_ID)] || []).push({ equipmentId: eq, label: label, equipmentType: String(c.equipmentType || '').toLowerCase(), movement: String(c.movement || ''), model: String(c.model || '') });
+      var man = String(c.manufacturer || '').trim();
+      var label = (man + ' ' + String(c.model || '')).trim();
+      if (man) allMans[man] = true;
+      (devicesByGym[String(r.Gym_ID)] = devicesByGym[String(r.Gym_ID)] || []).push({ equipmentId: eq, manufacturer: man, label: label, equipmentType: String(c.equipmentType || '').toLowerCase(), movement: String(c.movement || ''), model: String(c.model || '') });
     });
     /** wrapped, normalized word hay of an exercise: id + canonical + DE name, words len>3 plural-s stripped. @param {any} e @returns {string} */
     function exHayOf(e) {
@@ -67,27 +74,40 @@ var FormCore = (function () {
       return String(d.model || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
         .some(function (/** @type {string} */ w) { return w.length > 5 && exHay.indexOf(' ' + w.replace(/s$/, '') + ' ') >= 0; });
     }
-    /** @param {any} e @returns {Record<string,string>} gymId -> joined device labels (a unique device of the exercise's type at the gym fits every exercise of that type) */
-    function deviceAtOf(e) {
+    /** @param {any} e @returns {{deviceAt:Record<string,string>, manufacturersAt:Record<string,string[]>}} gymId -> joined device labels + unique manufacturers */
+    function deviceInfoOf(e) {
       /** @type {Record<string, string>} */ var out = {};
+      /** @type {Record<string, string[]>} */ var mansOut = {};
       var t = String(e.eqType || '').toLowerCase();
       Object.keys(devicesByGym).forEach(function (g) {
         var sameType = devicesByGym[g].filter(function (/** @type {any} */ d) { return d.equipmentType === t; });
         if (!sameType.length) return;
         var hits = sameType.filter(function (/** @type {any} */ d) { return devHitsEx(e, d); });
         if (!hits.length && sameType.length === 1 && t === 'cable') hits = sameType; // the only cable station at the gym serves every cable exercise (machines are specific)
-        if (hits.length) out[g] = hits.map(function (/** @type {any} */ d) { return d.label; }).join(' · ');
+        if (hits.length) {
+          out[g] = hits.map(function (/** @type {any} */ d) { return d.label; }).join(' · ');
+          /** @type {Record<string, boolean>} */ var seen = {};
+          var mlist = [];
+          hits.forEach(function (/** @type {any} */ d) { if (d.manufacturer && !seen[d.manufacturer]) { seen[d.manufacturer] = true; mlist.push(d.manufacturer); } });
+          if (mlist.length) mansOut[g] = mlist.sort();
+        }
       });
-      return out;
+      return { deviceAt: out, manufacturersAt: mansOut };
     }
 
+    /** @type {Record<string, boolean>} */ var allMuscles = {};
     var exercises = Object.keys(cat).map(function (id) {
       var e = cat[id];
       /** @type {Record<string, boolean>} */ var at = {};
       gyms.forEach(function (/** @type {any} */ g) { at[String(g.Gym_ID)] = P.availability(e, g, gymEq).ok; });
-      return { exerciseId: id, name: String(e.name || e.canon || id), availableAt: at, deviceAt: deviceAtOf(e), primaryMuscles: e.direct.slice(), secondaryMuscles: e.indirect.slice() };
+      var di = deviceInfoOf(e);
+      var prim = e.direct.slice();
+      prim.forEach(function (/** @type {string} */ m) { if (m) allMuscles[String(m)] = true; });
+      return { exerciseId: id, name: String(e.name || e.canon || id), availableAt: at, deviceAt: di.deviceAt, manufacturersAt: di.manufacturersAt, primaryMuscles: prim, secondaryMuscles: e.indirect.slice() };
     }).sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0; });
-    return { gyms: gyms.map(function (/** @type {any} */ g) { return { gymId: String(g.Gym_ID), name: String(g.Name || g.Gym_ID) }; }), exercises: exercises, devices: devicesByGym };
+    var muscles = Object.keys(allMuscles).sort(function (a, b) { return a.toLowerCase().localeCompare(b.toLowerCase()); });
+    var manufacturers = Object.keys(allMans).sort(function (a, b) { return a.toLowerCase().localeCompare(b.toLowerCase()); });
+    return { gyms: gyms.map(function (/** @type {any} */ g) { return { gymId: String(g.Gym_ID), name: String(g.Name || g.Gym_ID) }; }), exercises: exercises, devices: devicesByGym, muscles: muscles, manufacturers: manufacturers };
   }
 
   return { formCatalog: formCatalog };

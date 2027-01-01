@@ -1,7 +1,7 @@
 // D86 form catalogue read op. Pure logic: FormCore (form_core.js -> dist/FormCore.gs), which reuses PlanCore. Reuses Api.gs helpers (one shared Apps Script global scope).
 // Client function: api_formCatalog. Helpers start with ApiForms_. Response data: {gyms, exercises, devices} (see form_core.js).
 var API_FORMS_TTL_S = 600; // 10 min script cache: the catalogue changes only with a seed/sheet edit; a stale list is harmless (the free-text fallback stays)
-var API_FORMS_CACHE_KEY = 'formCatalog:v5'; // Catalogue-only payload
+var API_FORMS_CACHE_KEY = 'formCatalog:v6'; // Catalogue-only payload (incl. manufacturers & muscles)
 
 /** @param {{buildId:string, schemaV:number}=} clientVersion */
 function api_formCatalog(clientVersion) {

@@ -148,6 +148,25 @@ test('principle: Version numbers continue from the highest row even when the cur
   assert.ok(r.ok && r.newRow[1] === 4 && r.oldRow && r.oldRow[1] === '1');
 });
 
+test('ruleParam: optional empty Principle_ID and negative values (weight.range.min) are accepted', () => {
+  const emptyP = P.validateParamSave(RH, RROWS, { ...base, principleId: '' }, NOW);
+  assert.ok(emptyP.ok && emptyP.row[4] === '');
+  const neg = P.validateParamSave(RH, RROWS, { paramId: 'weight.range.min', scope: 'global', value: '-100', unit: 'kg', principleId: '', baseRev: 0, create: true }, NOW);
+  assert.ok(neg.ok && neg.row[2] === '-100');
+  const badNeg = P.validateParamSave(RH, RROWS, { ...base, value: '-99999999' }, NOW);
+  assert.strictEqual(badNeg.ok, false);
+});
+
+test('catalogs: KNOWN_CONFIG covers planning/safety keys; KNOWN_PARAMS and missingParams track unseeded params', () => {
+  assert.ok(P.isKnownKey('plan.lower_muscles') && P.isKnownKey('safety_keywords') && P.isKnownKey('plan.review_budget_ms') && P.isKnownKey('plan.revision_budget_ms'));
+  for (const id of ['time.util.min_ratio', 'plan.max_sets', 'est.multi.min', 'deload.load.pct', 'nutrition.protein_g_per_kg.min']) {
+    assert.ok(Object.prototype.hasOwnProperty.call(P.KNOWN_PARAMS, id), 'missing in KNOWN_PARAMS: ' + id);
+  }
+  const miss = P.missingParams([{ Param_ID: 'time.util.min_ratio', Status: 'active' }, { Param_ID: 'plan.max_sets', Status: 'superseded' }]);
+  assert.ok(!miss.some((m) => m.paramId === 'time.util.min_ratio'));
+  assert.ok(miss.some((m) => m.paramId === 'plan.max_sets'));
+});
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('param_core_test: all passed');
 

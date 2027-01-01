@@ -65,13 +65,13 @@ function persist(h, date, exercises) {
 /** @param {string} id @param {number} n @returns {any} */
 const single = (id, n) => ({ kind: 'single', exerciseId: id, sets: Array.from({ length: n }, () => ({})) });
 
-test('F3 a revision with an exercise already performed earlier this week is not saved', () => {
+test('F3 a revision with an exercise already performed earlier this week is saved (cross-day repeat allowed)', () => {
   const h = seeded('2026-12-30');
   h.week('2026-12-30');
   const free = unusedIds(h);
   h.log('2026-12-28', free[0], 2); // performed on Monday
-  assert.equal(persist(h, '2026-12-30', [single(free[0], 3), single(free[1], 3)]), false);
-  assert.notEqual(dayOf(h.stored(WEEK).plan.planWeek, '2026-12-30').fixed, true, 'no revision day was written');
+  assert.equal(persist(h, '2026-12-30', [single(free[0], 3), single(free[1], 3)]), true);
+  assert.equal(dayOf(h.stored(WEEK).plan.planWeek, '2026-12-30').fixed, true, 'revision day was saved');
 });
 
 test('F3 a saved revision keeps superset groups and multi/iso kinds', () => {
@@ -158,7 +158,7 @@ test('F5c a day with logged sets of an unresolved exercise is not marked missed'
   assert.notEqual(d.missed, true, 'the day was trained');
 });
 
-test('F5d a fixed id already performed earlier this week is reported as a conflict', () => {
+test('F5d a fixed id already performed earlier this week is kept without fixed_day_performed conflict', () => {
   const h = seeded('2026-12-25');
   h.week('2026-12-25');
   const [a, b] = unusedIds(h);
@@ -168,8 +168,8 @@ test('F5d a fixed id already performed earlier this week is reported as a confli
   h.week('2026-12-30');
   const st = h.stored(WEEK).plan.planWeek;
   const d = dayOf(st, '2026-12-30');
-  assert.ok((d.conflict || []).includes('Übung'), JSON.stringify(d.conflict));
-  assert.ok(st.warnings.some((/** @type {any} */ w) => w.code === 'fixed_day_performed'), JSON.stringify(st.warnings));
+  assert.ok(!(d.conflict || []).includes('Übung'), JSON.stringify(d.conflict));
+  assert.ok(!st.warnings.some((/** @type {any} */ w) => w.code === 'fixed_day_performed'), JSON.stringify(st.warnings));
   assert.deepEqual(idsOfDay(d), [a, b], 'the day itself stays unchanged');
 });
 

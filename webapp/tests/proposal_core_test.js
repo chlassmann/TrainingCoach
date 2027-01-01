@@ -272,9 +272,9 @@ test('D-plan accept writes a concrete WeekPlan and preserves other days', () => 
   assert.strictEqual(r.changes[0].Entity, 'plan');
   assert.strictEqual(r.next.Status, 'accepted');
   ctx.weekExerciseDates = { EX_lat_raise_cable: ['2026-11-28'] };
-  assert.strictEqual(decide(row('daily_plan', planPayload), undefined, ctx).err.code, 'CONFLICT');
+  assert.strictEqual(decide(row('daily_plan', planPayload), undefined, ctx).ok, true);
   ctx.weekExerciseDates = {}; ctx.weekPlanRow.Plan_Json = ctx.weekPlanRow.Plan_Json.replace('EX_other', 'EX_lat_raise_cable');
-  assert.strictEqual(decide(row('daily_plan', planPayload), undefined, ctx).err.code, 'CONFLICT');
+  assert.strictEqual(decide(row('daily_plan', planPayload), undefined, ctx).ok, true);
 });
 
 test('D-plan refuses duplicate exercise IDs', () => {

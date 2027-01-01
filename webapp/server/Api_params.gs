@@ -137,7 +137,7 @@ function api_listRuleParams() {
       var pt = ApiPar_read_(ss, 'Principles'), pi = pt.header.indexOf('Principle_ID');
       pt.rows.forEach(function (r) { var id = String(r[pi] || '').trim(); if (id && pids.indexOf(id) < 0) pids.push(id); });
     } catch (e) { /* Principles tab missing: the picker falls back to free input */ }
-    return { data: { items: items, principleIds: pids } };
+    return { data: { items: items, principleIds: pids, knownParams: ParamCore.KNOWN_PARAMS, missingParams: ParamCore.missingParams(items) } };
   }, 'listRuleParams');
 }
 

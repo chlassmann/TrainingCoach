@@ -290,7 +290,7 @@ var ProposalCore = (function () {
   /** @param {any} s @param {any} ctx @param {any} req @param {boolean} legacy @returns {any} */
   function weekWrite(s, ctx, req, legacy) {
     if (!isIsoDate(s.date)) return err('VALIDATION', 'Tagesplan: ungültiges Datum.');
-    var start = planWeekStart(s.date), end = new Date(Date.parse(start + 'T00:00:00Z') + 6 * 86400000).toISOString().slice(0, 10);
+    var start = planWeekStart(s.date);
     var stored = ctx.weekPlanRow || null, data;
     if (stored && String(stored.Week_Start).slice(0, 10) !== start) return err('CONFLICT', 'Der gespeicherte Wochenplan gehört zu einer anderen Woche.');
     try { data = stored ? JSON.parse(String(stored.Plan_Json)) : null; } catch { return err('CONFLICT', 'Der gespeicherte Wochenplan ist beschädigt.'); }
@@ -299,9 +299,6 @@ var ProposalCore = (function () {
     var days = data.planWeek.days, existing = days.filter(function (/** @type {any} */ d) { return d.date === s.date; })[0] || {};
     var ids = s.exercises.map(function (/** @type {any} */ e) { return e.exerciseId; });
     if (ids.some(function (/** @type {string} */ id, /** @type {number} */ i) { return ids.indexOf(id) !== i; })) return err('CONFLICT', 'Eine Übung steht doppelt im Tagesplan.');
-    if (ids.some(function (/** @type {string} */ id) {
-      return ((ctx.weekExerciseDates || {})[id] || []).some(function (/** @type {string} */ d) { return d !== s.date && d >= start && d <= end; }) || days.some(function (/** @type {any} */ d) { return d.date !== s.date && (d.exercises || []).some(function (/** @type {any} */ e) { return e.exerciseId === id; }); });
-    })) return err('CONFLICT', 'Eine Übung wurde in dieser Woche bereits absolviert oder an einem anderen Tag eingeplant.');
     if (legacy && existing.exercises && existing.exercises.length && JSON.stringify(existing.exercises.map(function (/** @type {any} */ e) { return [e.exerciseId, e.sets]; })) !== JSON.stringify(s.exercises.map(function (/** @type {any} */ e) { return [e.exerciseId, e.sets]; }))) return err('CONFLICT', 'Der Tagesplan wurde inzwischen geändert; der alte Vorschlag kann nicht erneut eingespielt werden.');
     if (legacy && existing.exercises && existing.exercises.length) return { tab: 'WeekPlan', mode: 'update', keyCol: 'Week_Start', row: stored };
     var schedule = ctx.dailyPlanSchedule || {};

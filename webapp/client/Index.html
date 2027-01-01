@@ -139,8 +139,7 @@
   #flow-nav button { text-align: left; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--tc-card-pad); margin: 0; min-height: max(44px, calc(var(--nav-h) - 12px)); border: 0; border-radius: 0; border-bottom: 1px solid var(--ln); font-size: var(--tc-font); font-weight: 600; background: var(--card); border-left: 5px solid transparent; }
   #flow-nav .nav-grp { display: block; padding: 7px var(--tc-card-pad) 4px; background: var(--card2); color: var(--mu); border-bottom: 1px solid var(--ln); font-family: var(--disp); font-size: var(--tc-font-xs); font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
   #flow-nav button[aria-selected="true"] { background: var(--ink); color: var(--bg); border-left-color: var(--plate); font-weight: 700; }
-  body.running #flow-nav { display: none; } /* the runner owns the screen (its bottom sheet and Save/Finish must stay tappable) */
-  body.running #flow-menu-btn, body.running #flow-backdrop { display: none; }
+  /* #flow-nav stays display:none unless body.menu-open is toggled via #flow-menu-btn (accessible during training, z-index 70 above runner sheets) */
   body.running { padding-bottom: 0; }
   body.running #status { display: none; } /* D17: no connectivity header while training */
   /* Körper form (TcShot DOM) */
