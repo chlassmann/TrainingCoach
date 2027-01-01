@@ -1854,7 +1854,7 @@ var TcScreens = (function () {
     /** The gyms sub-state lives in st.einst.gyms — drafts (q, man, addGyms, shareAsk) survive re-renders (pitfall "Eingabe geht beim Neuzeichnen verloren"). @returns {any} */
     function gymsState() {
       if (!st.einst) st.einst = { display: settingsRef().loadDisplay(ctx.lsGet), cfg: null, cfgErr: '', msg: '', draft: {}, saveBusy: {}, gyms: null, researchBusy: false };
-      if (!st.einst.gyms) st.einst.gyms = { view: '', gymId: '', list: null, listErr: '', ctx: null, ctxErr: '', cat: null, catErr: '', mans: [], q: '', man: '', sel: {}, addGyms: {}, shareAsk: {}, msg: '', busy: '' };
+      if (!st.einst.gyms) st.einst.gyms = { view: '', gymId: '', list: null, listErr: '', ctx: null, ctxErr: '', cat: null, catErr: '', mans: [], q: '', man: '', sel: {}, addGyms: {}, shareAsk: {}, msg: '', busy: '', ctxSeq: 0, catSeq: 0 };
       return st.einst.gyms;
     }
     /** Load the gym list + all link rows (api_listGymDevices ''). @returns {Promise<void>} */
@@ -1868,21 +1868,38 @@ var TcScreens = (function () {
     /** Load the device context of one gym (links of ALL gyms, catalog, deviceGymLoads for the confirmation). @param {string} gymId @returns {Promise<void>} */
     function loadGymCtx(gymId) {
       var G = gymsState();
+      var seq = (G.ctxSeq || 0) + 1, catSeq = (G.catSeq || 0) + 1;
+      G.ctxSeq = seq; G.catSeq = catSeq;
       return ctx.call('api_deviceContext', gymId).then(function (/** @type {any} */ env) {
-        if (env && env.ok && env.data) { G.ctx = env.data; G.ctxErr = ''; if (!G.cat) { G.cat = env.data.catalog || []; G.mans = env.data.manufacturers || []; } }
-        else G.ctxErr = (env && env.err && env.err.msg) || 'Geräte konnten nicht geladen werden.';
-      }, function () { G.ctxErr = 'Keine Verbindung, zeige den Zwischenspeicher.'; }).then(function () { if (isEinst(st.tab)) render(); });
+        if (seq !== G.ctxSeq || G.gymId !== gymId) return;
+        if (env && env.ok && env.data) {
+          G.ctx = env.data; G.ctxErr = '';
+          if (catSeq === G.catSeq) { G.cat = env.data.catalog || []; G.mans = env.data.manufacturers || []; }
+        } else G.ctxErr = (env && env.err && env.err.msg) || 'Geräte konnten nicht geladen werden.';
+      }, function () {
+        if (seq === G.ctxSeq && G.gymId === gymId) G.ctxErr = 'Keine Verbindung, zeige den Zwischenspeicher.';
+      }).then(function () { if (seq === G.ctxSeq && isEinst(st.tab)) render(); });
     }
     function openGymList() { var G = gymsState(); G.view = 'list'; G.msg = ''; loadGymList(); render(); }
     /** @param {string} gymId */
-    function openGym(gymId) { var G = gymsState(); G.view = 'gym'; G.gymId = gymId; G.msg = ''; G.shareAsk = {}; loadGymCtx(gymId); render(); }
+    function openGym(gymId) {
+      var G = gymsState();
+      if (G.gymId !== gymId) {
+        G.q = ''; G.man = ''; G.sel = {}; G.addGyms = {}; G.cat = null; G.mans = []; G.ctx = null; G.catErr = ''; G.ctxErr = '';
+      }
+      G.view = 'gym'; G.gymId = gymId; G.msg = ''; G.shareAsk = {}; loadGymCtx(gymId); render();
+    }
     function openPicker() {
       var G = gymsState(); G.view = 'picker'; G.msg = '';
-      if (!G.cat) ctx.call('api_catalogSearch', '', '').then(function (/** @type {any} */ env) {
-        if (env && env.ok && env.data) { G.cat = env.data.devices || []; G.mans = env.data.manufacturers || []; G.catErr = ''; }
-        else G.catErr = (env && env.err && env.err.msg) || 'Katalog konnte nicht geladen werden.';
-        if (isEinst(st.tab)) render();
-      }, function () { G.catErr = 'Keine Verbindung.'; if (isEinst(st.tab)) render(); });
+      if (!G.cat || !G.cat.length) {
+        var seq = (G.catSeq || 0) + 1; G.catSeq = seq;
+        ctx.call('api_catalogSearch', '', '').then(function (/** @type {any} */ env) {
+          if (seq !== G.catSeq) return;
+          if (env && env.ok && env.data) { G.cat = env.data.devices || []; G.mans = env.data.manufacturers || []; G.catErr = ''; }
+          else G.catErr = (env && env.err && env.err.msg) || 'Katalog konnte nicht geladen werden.';
+          if (isEinst(st.tab)) render();
+        }, function () { if (seq === G.catSeq) { G.catErr = 'Keine Verbindung.'; if (isEinst(st.tab)) render(); } });
+      }
       render();
     }
     /** Tap on a catalogue device toggles its selection (multi-select); nothing is written yet. @param {string} eq */

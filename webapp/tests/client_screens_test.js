@@ -888,6 +888,94 @@ const ctxPlan = { weekOf, nowIso: NOW };
     assert.ok(!root.text.includes('Dasselbe Modell, Lasten teilen?'), 'all confirmations dismissed after Nein');
   });
 
+  await test('E-9 gym picker retries an empty catalog and resets filters and selection when switching gyms', async () => {
+    class El {
+      /** @type {any[]} */ children = [];
+      /** @type {Record<string,any>} */ attrs = {};
+      /** @type {Record<string,any[]>} */ l = {};
+      className = ''; disabled = false; value = ''; checked = false; nodeType = 1;
+      /** @param {string} tag */ constructor(tag) { this.tag = tag; }
+      get firstChild() { return this.children[0] || null; }
+      /** @param {any} c */ appendChild(c) { this.children.push(c); return c; }
+      /** @param {any} c */ removeChild(c) { this.children.splice(this.children.indexOf(c), 1); return c; }
+      /** @param {string} k @param {any} v */ setAttribute(k, v) { this.attrs[k] = v; }
+      /** @param {string} t @param {any} f */ addEventListener(t, f) { (this.l[t] = this.l[t] || []).push(f); }
+      scrollIntoView() {}
+      /** @returns {string} */ get text() { return this.children.map((c) => (typeof c === 'string' ? c : c.text !== undefined ? c.text : c.t)).join(' '); }
+    }
+    class Txt { t = ''; text = ''; constructor(/** @type {string} */ t) { this.t = t; this.text = t; } }
+    /** @param {any} n @param {(e:any)=>boolean} pred @param {any[]} [out] @returns {any[]} */
+    const findAll = (n, pred, out = []) => { if (n instanceof El) { if (pred(n)) out.push(n); n.children.forEach((/** @type {any} */ c) => findAll(c, pred, out)); } return out; };
+    /** @param {any} n @param {string} s */ const click = (n, s) => { const b = findAll(n, (e) => e.tag === 'button' && e.text.includes(s))[0]; assert.ok(b, 'button "' + s + '" in: ' + n.text.slice(0, 300)); b.l.click.forEach((/** @type {any} */ f) => f({})); };
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    Object.assign(globalThis, { document: { createElement: (/** @type {string} */ t) => new El(t), createTextNode: (/** @type {string} */ t) => new Txt(t) } });
+    const gyms = [{ gymId: 'GYM_elz', name: 'Sportpark Elz', active: true }, { gymId: 'GYM_gym100', name: 'Fitness First Limburg', active: true }];
+    const devices = [
+      { equipmentId: 'EQ_gym80_3001', manufacturer: 'gym80', model: '3001 Beinstrecker', equipmentType: 'machine', movement: 'leg extension', primaryMuscles: 'quads', active: true },
+      { equipmentId: 'EQ_tg_chest', manufacturer: 'Technogym', model: 'Chest Press', equipmentType: 'machine', movement: 'chest press', primaryMuscles: 'chest', active: true },
+    ];
+    /** @type {any[]} */ let catalog = [];
+    /** @type {any[]} */ let contextLinks = [];
+    let searchCalls = 0;
+    let deferContexts = false;
+    /** @type {Array<{resolve:()=>void}>} */ const pendingContexts = [];
+    const root = new El('div');
+    const ctx = {
+      root, externalNav: true, queue: { enqueue: () => ({ opId: 'x' }), pending: () => 0, rejected: () => [] }, kick: () => Promise.resolve(),
+      lsGet: () => null, lsSet: () => true, isoToday: () => '2026-11-10', banner: () => {}, $: () => null,
+      bootstrap: () => ({ weekVolume: {}, params: PARAMS, unmapped: [], session: null }),
+      call: (/** @type {string} */ fn, /** @type {any[]} */ ...args) => {
+        if (fn === 'api_getSettings') return Promise.resolve({ ok: true, data: { config: {} } });
+        if (fn === 'api_listGymDevices') return Promise.resolve({ ok: true, data: { gyms, links: [] } });
+        if (fn === 'api_deviceContext') {
+          const snapshot = { catalog, links: contextLinks };
+          const respond = () => ({ ok: true, data: { gymId: args[0], gyms, links: snapshot.links, catalog: snapshot.catalog, manufacturers: ['gym80', 'Technogym'], exerciseDevices: {}, deviceExercises: {}, deviceLast: {}, deviceGymLoads: {} } });
+          if (deferContexts) return new Promise((resolve) => pendingContexts.push({ resolve: () => resolve(respond()) }));
+          return Promise.resolve(respond());
+        }
+        if (fn === 'api_catalogSearch') { searchCalls++; return Promise.resolve({ ok: true, data: { devices: catalog, manufacturers: ['gym80', 'Technogym'] } }); }
+        return Promise.resolve({ ok: false, err: { code: 'OFFLINE', msg: 'offline' } });
+      },
+    };
+    const realSI = globalThis.setInterval; /** @type {any} */ (globalThis).setInterval = () => 0;
+    try { TcScreens.init(ctx); } finally { /** @type {any} */ (globalThis).setInterval = realSI; }
+    await flush();
+    /** @type {any} */ (TcScreens).showTab('gyms'); await flush();
+    click(root, 'Gyms verwalten'); await flush();
+    click(root, 'Sportpark Elz'); await flush();
+    click(root, 'Gerät hinzufügen'); await flush();
+    assert.equal(searchCalls, 1, 'an empty catalog array must not suppress the catalog request');
+    catalog = devices;
+    click(root, 'Zurück'); click(root, 'Gerät hinzufügen'); await flush();
+    assert.equal(searchCalls, 2, 'reopening the picker retries while the catalog is empty');
+    assert.equal(findAll(root, (e) => e.tag === 'button' && e.attrs['data-eq']).length, 2);
+    const firstDevice = findAll(root, (e) => e.tag === 'button' && e.attrs['data-eq'])[0];
+    firstDevice.l.click.forEach((/** @type {any} */ f) => f({}));
+    let q = findAll(root, (e) => e.tag === 'input' && String(e.className).includes('tc-devq'))[0];
+    q.value = 'no-such-device'; q.l.input.forEach((/** @type {any} */ f) => f({ target: q }));
+    click(root, 'gym80');
+    click(root, 'Zurück'); click(root, 'Zurück'); await flush();
+    click(root, 'Fitness First Limburg'); await flush();
+    click(root, 'Gerät hinzufügen'); await flush();
+    q = findAll(root, (e) => e.tag === 'input' && String(e.className).includes('tc-devq'))[0];
+    assert.equal(q.value, '', 'search text is reset on gym change');
+    assert.equal(findAll(root, (e) => e.tag === 'button' && e.attrs['data-eq']).length, 2, 'manufacturer filter is reset on gym change');
+    assert.ok(root.text.includes('Verknüpfen (0)'), 'device selection is reset on gym change');
+    deferContexts = true;
+    catalog = [];
+    contextLinks = [{ gymId: 'GYM_elz', equipmentId: 'EQ_old', present: 'yes', loadShare: 'own' }];
+    click(root, 'Zurück'); click(root, 'Zurück'); click(root, 'Sportpark Elz');
+    catalog = devices;
+    contextLinks = [{ gymId: 'GYM_gym100', equipmentId: 'EQ_tg_chest', present: 'yes', loadShare: 'own' }];
+    click(root, 'Zurück'); click(root, 'Fitness First Limburg');
+    assert.equal(pendingContexts.length, 2);
+    pendingContexts[1].resolve(); await flush();
+    assert.ok(root.text.includes('Chest Press'));
+    pendingContexts[0].resolve(); await flush();
+    assert.ok(root.text.includes('Chest Press'), 'the newer gym context survives a late older response');
+    assert.ok(!root.text.includes('EQ_old'), 'a late response must not inject links from the previous gym');
+  });
+
   await test('E-9 pure helpers in TcScreens.__test: presentDe, gymLinkRows, linkCountFor', () => {
     assert.strictEqual(T.presentDe('yes'), 'Ja'); assert.strictEqual(T.presentDe('no'), 'Nein'); assert.strictEqual(T.presentDe('vielleicht'), 'Unbekannt');
     const links = [
