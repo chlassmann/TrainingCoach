@@ -20,6 +20,7 @@ import {
   saveTablesToFirestore,
   storedMatrix,
   upsertWorkspaceDoc,
+  workspaceHasUserData,
 } from './firestore_store.mjs';
 import {
   GoogleApiError,
@@ -38,6 +39,7 @@ import { verifyFirebaseIdToken } from './firebase_auth.mjs';
 import { createWorkspaceCache } from './workspace_cache.mjs';
 import { lazyTablesForRpc } from './rpc_lazy_tables.mjs';
 import { CLIENT_STATE_TABLE, applyStatePut, parseStateMatrix, publicEntry, stateToMatrix } from './client_state.mjs';
+import { EQUIPMENT_CATALOG_MARKER, applyEquipmentCatalogSeed } from './catalog_seed.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -54,6 +56,7 @@ const workspaceCache = createWorkspaceCache({
   hydrate: hydrateFirestoreWorkspace,
   listChanged: listChangedTables,
   loadTableFromMetaDoc,
+  loadTableFresh: loadSingleTableIfChanged,
   saveTables: saveTablesToFirestore,
   createRuntime: (snapshot, ownerEmail) => createGasRuntimeFromSnapshot(dist.files, snapshot, ownerEmail),
   isSystemTable,
@@ -494,6 +497,14 @@ app.post('/api/db/seed-default', async (req, res) => {
   if (!auth) return;
   try {
     const summary = await enqueueForUser(auth.user.uid, async () => {
+      const existingWorkspace = await getWorkspaceDoc(auth.idToken, auth.user.uid);
+      if (workspaceHasUserData(existingWorkspace)) {
+        throw new FirestoreApiError(409, 'Die Firestore-Datenbank ist bereits initialisiert. Der Standard-Seed würde vorhandene Daten überschreiben.');
+      }
+      const existingSnap = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid, { lazyTables: [] });
+      if (workspaceHasUserData(existingWorkspace, existingSnap)) {
+        throw new FirestoreApiError(409, 'Die Firestore-Datenbank enthält bereits Tabellen. Der Standard-Seed wurde nicht ausgeführt.');
+      }
       const seedTabs = buildDefaultSeedTabs(schemaTabs);
       await upsertWorkspaceDoc(auth.idToken, auth.user, {
         sourceSheetId: '',
@@ -501,7 +512,6 @@ app.post('/api/db/seed-default', async (req, res) => {
         tabCount: seedTabs.length,
         schemaVersion,
       });
-      const existingSnap = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid, { lazyTables: [] });
       const persistedState = existingSnap?.persistedState || new Map();
       const writeRes = await saveTablesToFirestore(auth.idToken, auth.user.uid, seedTabs, persistedState);
       const entry = await adoptAfterBulkSave(auth, existingSnap, seedTabs, persistedState, {
@@ -518,7 +528,7 @@ app.post('/api/db/seed-default', async (req, res) => {
     });
     return res.json(summary);
   } catch (err) {
-    workspaceCache.evict(auth.user.uid);
+    if (!(err instanceof FirestoreApiError && err.status === 409)) workspaceCache.evict(auth.user.uid);
     return sendError(res, err);
   }
 });
@@ -690,6 +700,15 @@ app.post('/api/db/startup-hooks', async (req, res) => {
       const ss = entry.runtime.spreadsheet;
       entry.runtime.drainMutations();
 
+      const equipmentCatalog = applyEquipmentCatalogSeed(entry.runtime, schemaTabs);
+      if (equipmentCatalog.seed) {
+        const seedMutations = entry.runtime.drainMutations();
+        await flushEntryMutations(auth, entry, seedMutations);
+      }
+      if (equipmentCatalog.mark) {
+        upsertConfigValue(entry.runtime, EQUIPMENT_CATALOG_MARKER, '1', 'Einmaliger EquipmentCatalog-Standardseed');
+      }
+
       let logRetention = { ran: false };
       try {
         if (typeof gas.ApiRetention_logRun_ === 'function') {
@@ -735,7 +754,7 @@ app.post('/api/db/startup-hooks', async (req, res) => {
 
       const mutations = entry.runtime.drainMutations();
       await flushEntryMutations(auth, entry, mutations);
-      return { ok: true, logRetention, weekPlan, jobs };
+      return { ok: true, equipmentCatalog, logRetention, weekPlan, jobs };
     });
     return res.json(report);
   } catch (err) {

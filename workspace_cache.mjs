@@ -34,6 +34,7 @@ export const CHANGE_QUERY_LIMIT = 200;
  *   hydrate: (idToken: string, uid: string) => Promise<any>,
  *   listChanged: (idToken: string, uid: string, sinceIso: string) => Promise<{ docs: Array<{id: string, data: any}>, readTime: string }>,
  *   loadTableFromMetaDoc: (idToken: string, uid: string, doc: {id: string, data: any}, previous?: any) => Promise<{ tableId: string, title: string, values: any[][], persisted: any }>,
+ *   loadTableFresh: (idToken: string, uid: string, title: string, cached: null) => Promise<{ values: any[][], persistedState: Map<string, any> }>,
  *   saveTables: (idToken: string, uid: string, tables: Array<{ title: string, values: any[][] }>, persistedState: Map<string, any>) => Promise<any>,
  *   createRuntime: (snapshot: any, ownerEmail: string) => any,
  *   isSystemTable: (title: string) => boolean,
@@ -95,6 +96,7 @@ export function createWorkspaceCache(deps) {
     return adopt(uid, snapshot, ownerEmail);
   }
 
+  /** @param {string} uid @param {string} idToken @param {string[]|null} [titles] */
   async function ensureTables(uid, idToken, titles = null) {
     const entry = pool.get(uid);
     if (!entry) throw deps.notInitialized();
@@ -105,12 +107,16 @@ export function createWorkspaceCache(deps) {
         if (!lazy || lazy.loaded) return;
         if (!lazy.loading) {
           lazy.loading = (async () => {
-            const tab = await deps.loadTableFromMetaDoc(idToken, uid, lazy.doc, null);
-            entry.runtime.replaceSheetData(tab.title, tab.values);
-            entry.persistedState.set(tab.tableId, tab.persisted);
+            const fresh = await deps.loadTableFresh(idToken, uid, title, null);
+            const tableId = fresh.persistedState.keys().next().value || lazy.doc?.id || title;
+            const values = fresh.values.length ? fresh.values : lazy.headerValues.slice(0, 1);
+            entry.runtime.replaceSheetData(title, values);
+            if (fresh.persistedState.has(tableId)) entry.persistedState.set(tableId, fresh.persistedState.get(tableId));
+            else entry.persistedState.delete(tableId);
+            lazy.doc = null;
             lazy.loaded = true;
-            lazy.headerValues = tab.values.slice(0, 1);
-            lazy.storedRowCount = tab.values.length;
+            lazy.headerValues = values.slice(0, 1);
+            lazy.storedRowCount = values.length;
           })().finally(() => {
             lazy.loading = null;
           });
@@ -121,14 +127,15 @@ export function createWorkspaceCache(deps) {
     return entry;
   }
 
+  /** @param {string} uid @param {string} idToken */
   async function applyLazyAppends(uid, idToken) {
     const entry = pool.get(uid);
     if (!entry) throw deps.notInitialized();
     const appends = typeof entry.runtime.getLazyAppends === 'function' ? entry.runtime.getLazyAppends() : [];
     if (!appends.length) return [];
+    const titles = [...new Set(appends.map((/** @type {any} */ append) => append.tab))];
+    await ensureTables(uid, idToken, titles);
     try {
-      const titles = [...new Set(appends.map((append) => append.tab))];
-      await ensureTables(uid, idToken, titles);
       const fullLengths = new Map();
       const expectedLastRows = new Map();
       for (const title of titles) {
@@ -157,6 +164,41 @@ export function createWorkspaceCache(deps) {
       pool.delete(uid);
       throw err;
     }
+  }
+
+  /** @param {CacheEntry} entry */
+  function advanceCursor(entry) {
+    let latest = Date.parse(entry.syncCursor);
+    for (const state of entry.persistedState.values()) {
+      const metaMs = Date.parse(state?.metaUpdatedAt || '');
+      if (Number.isFinite(metaMs) && (!Number.isFinite(latest) || metaMs > latest)) latest = metaMs;
+    }
+    if (Number.isFinite(latest)) entry.syncCursor = new Date(latest).toISOString();
+  }
+
+  /** @param {CacheEntry} entry @param {string} uid @param {string} idToken */
+  async function flushLazyAppends(entry, uid, idToken) {
+    const pending = typeof entry.runtime.getLazyAppends === 'function' ? entry.runtime.getLazyAppends() : [];
+    if (!pending.length) return;
+    const mutations = await applyLazyAppends(uid, idToken);
+    const titles = new Set(pending.map((/** @type {any} */ append) => append.tab));
+    for (const mutation of mutations) if (mutation?.tab) titles.add(String(mutation.tab));
+    const tables = [];
+    for (const title of titles) {
+      const sh = entry.runtime.spreadsheet.getSheetByName(title);
+      if (sh) tables.push({ title, values: sh._getRawMatrix() });
+    }
+    try {
+      await deps.saveTables(idToken, uid, tables, entry.persistedState);
+    } catch (err) {
+      for (const title of titles) entry.unsavedTables.add(title);
+      throw err;
+    }
+    for (const title of titles) entry.unsavedTables.delete(title);
+    entry.saveFailures = 0;
+    advanceCursor(entry);
+    entry.syncedMs = now();
+    entry.syncedAt = new Date(entry.syncedMs).toISOString();
   }
 
   /**
@@ -231,6 +273,9 @@ export function createWorkspaceCache(deps) {
    */
   async function get(uid, idToken, ownerEmail, opts = {}) {
     const entry = pool.get(uid);
+    if (entry && typeof entry.runtime.getLazyAppends === 'function' && entry.runtime.getLazyAppends().length) {
+      await flushLazyAppends(entry, uid, idToken);
+    }
     if (entry && entry.unsavedTables.size && (opts.force || entry.ownerEmail !== ownerEmail)) {
       // a forced reload must not silently drop edits whose save failed: one more save attempt first
       try {
@@ -308,6 +353,7 @@ export function createWorkspaceCache(deps) {
     touch(uid) {
       const entry = pool.get(uid);
       if (!entry) return;
+      advanceCursor(entry);
       entry.syncedMs = now(); // fallback mode: like before, a successful write postpones the periodic full hydrate
       entry.syncedAt = new Date(entry.syncedMs).toISOString();
     },

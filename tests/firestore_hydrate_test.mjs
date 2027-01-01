@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hydrateFirestoreWorkspace, loadTableFromMetaDoc } from '../firestore_store.mjs';
+import { hydrateFirestoreWorkspace, loadTableFromMetaDoc, workspaceHasUserData } from '../firestore_store.mjs';
 
 function fsValue(value) {
   if (Array.isArray(value)) return { arrayValue: { values: value.map(fsValue) } };
@@ -84,6 +84,14 @@ function updatedAtFilter(query) {
   return query.where.compositeFilter.filters.find((f) => f.fieldFilter.field.fieldPath === 'updatedAt');
 }
 
+test('workspace seed guard distinguishes an empty initialization from existing user data', () => {
+  assert.equal(workspaceHasUserData(null), false);
+  assert.equal(workspaceHasUserData(null, { tabs: [{ title: 'Sets' }] }), true);
+  assert.equal(workspaceHasUserData({ tabCount: 0 }, { tabs: [] }), false);
+  assert.equal(workspaceHasUserData({ tabCount: 1 }, { tabs: [] }), true);
+  assert.equal(workspaceHasUserData({ tabCount: 0 }, { tabs: [{ title: 'Sets' }] }), true);
+});
+
 test('workspace hydrate reads lazy table meta without reading its chunks', async () => {
   const m = mockWorkspace();
   try {
@@ -142,6 +150,41 @@ test('a changed table reloads only chunks newer than the previous meta timestamp
     ]);
     assert.equal(second.persisted.chunks.size, 2);
     assert.equal(second.persisted.metaUpdatedAt, '2026-01-02T00:00:00.000Z');
+  } finally {
+    m.restore();
+  }
+});
+
+test('a newer local meta timestamp does not hide chunk writes behind the last chunk read watermark', async () => {
+  const first = await initialState();
+  assert.equal(first.persisted.chunkReadAt, '2026-01-01T00:00:00.000Z');
+  const locallySaved = { ...first.persisted, metaUpdatedAt: '2026-01-03T00:00:00.000Z' };
+  const m = mockQueries(() => [chunk(1, [['c', 'new-c'], ['d', 'new-d']])]);
+  try {
+    const second = await loadTableFromMetaDoc('tok', 'u1', meta('2026-01-04T00:00:00.000Z', [0, 1]), locallySaved);
+    assert.deepEqual(updatedAtFilter(m.queries[0]).fieldFilter.value, { timestampValue: '2026-01-01T00:00:00.000Z' });
+    assert.deepEqual(second.values.slice(1).map((r) => r[1]), ['old-a', 'old-b', 'new-c', 'new-d']);
+    assert.equal(second.persisted.chunkReadAt, '2026-01-04T00:00:00.000Z');
+  } finally {
+    m.restore();
+  }
+});
+
+test('a single-chunk table keeps no raw chunk copy and uses the full one-chunk read on change', async () => {
+  const initialFetch = mockQueries(() => [chunk(0, [['a', 'old']])]);
+  let first;
+  try {
+    first = await loadTableFromMetaDoc('tok', 'u1', meta('2026-01-01T00:00:00.000Z', [0], 1));
+  } finally {
+    initialFetch.restore();
+  }
+  assert.equal(first.persisted.chunks.size, 0);
+  const m = mockQueries(() => [chunk(0, [['a', 'new']])]);
+  try {
+    const second = await loadTableFromMetaDoc('tok', 'u1', meta('2026-01-02T00:00:00.000Z', [0], 1), first.persisted);
+    assert.equal(m.queries.length, 1);
+    assert.equal(updatedAtFilter(m.queries[0]), undefined);
+    assert.deepEqual(second.values, [['Id', 'Value'], ['a', 'new']]);
   } finally {
     m.restore();
   }

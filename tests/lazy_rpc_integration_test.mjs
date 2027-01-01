@@ -38,7 +38,7 @@ function snapshot() {
 }
 
 test('real RPC runtime keeps read polls lazy and replays error logs onto the full AppLog', async () => {
-  const loads = [];
+  /** @type {string[]} */ const loads = [];
   const cache = createWorkspaceCache({
     hydrate: async () => snapshot(),
     listChanged: async () => ({ docs: [], readTime: 'C2' }),
@@ -54,6 +54,16 @@ test('real RPC runtime keeps read polls lazy and replays error logs onto the ful
         persisted: { metaUpdatedAt: 'T2' },
       };
     },
+    loadTableFresh: async (_token, _uid, title) => {
+      loads.push(title);
+      const header = headers(title);
+      const existing = header.map(() => '');
+      existing[0] = 'old-row';
+      return {
+        values: [header, existing],
+        persistedState: new Map([[title, { metaUpdatedAt: 'T2' }]]),
+      };
+    },
     saveTables: async () => {},
     createRuntime: (snap, ownerEmail) => createGasRuntimeFromSnapshot(dist.files, snap, ownerEmail),
     isSystemTable: (title) => title.startsWith('_sys_'),
@@ -66,6 +76,7 @@ test('real RPC runtime keeps read polls lazy and replays error logs onto the ful
   const out = entry.runtime.context.api_getSettings();
   assert.equal(out.ok, true);
   assert.deepEqual(loads, []);
+  assert.throws(() => entry.runtime.context.ApiScale_load_(entry.runtime.spreadsheet), /Lazy table ChangeLog is not loaded/);
 
   entry.runtime.context.Api_log_('ERROR', 'lazy_test', 'boom', {});
   entry.runtime.context.Api_flushErrorLog_();
@@ -112,14 +123,19 @@ test('real bootstrap loads only ChangeLog and OpsDedup from the lazy set', async
     persistedState: new Map(),
     syncCursor: 'C1',
   };
-  const loads = [];
+  /** @type {string[]} */ const loads = [];
   const cache = createWorkspaceCache({
     hydrate: async () => snap,
     listChanged: async () => ({ docs: [], readTime: 'C2' }),
     loadTableFromMetaDoc: async (_token, _uid, doc) => {
       loads.push(doc.id);
-      const tab = seed.find((candidate) => candidate.title === doc.id);
+      const tab = /** @type {any} */ (seed.find((candidate) => candidate.title === doc.id));
       return { tableId: doc.id, title: doc.id, values: tab.values, persisted: { metaUpdatedAt: 'T2' } };
+    },
+    loadTableFresh: async (_token, _uid, title) => {
+      loads.push(title);
+      const tab = /** @type {any} */ (seed.find((candidate) => candidate.title === title));
+      return { values: tab.values, persistedState: new Map([[title, { metaUpdatedAt: 'T2' }]]) };
     },
     saveTables: async () => {},
     createRuntime: (input, ownerEmail) => createGasRuntimeFromSnapshot(dist.files, input, ownerEmail),
@@ -132,8 +148,16 @@ test('real bootstrap loads only ChangeLog and OpsDedup from the lazy set', async
   await cache.ensureTables('u1', 'tok', lazyTablesForRpc('api_bootstrap'));
   const out = entry.runtime.context.api_bootstrap('2027-01-01', { buildId: dist.buildId, schemaV: 1 });
   assert.equal(out.ok, true);
+  assert.ok(out.data.session, 'the default catalog can produce a base plan');
   assert.deepEqual(loads.slice().sort(), ['ChangeLog', 'OpsDedup']);
   assert.equal(entry.lazyTables.get('AppLog').loaded, false);
   assert.equal(entry.lazyTables.get('LlmUsage').loaded, false);
   assert.equal(entry.runtime.getLazyAppends().length, 0);
+  const catalog = entry.runtime.context.api_catalogSearch('', '');
+  assert.equal(catalog.ok, true);
+  assert.equal(catalog.data.devices.length, 279);
+  const equipmentId = catalog.data.devices[0].equipmentId;
+  const linked = entry.runtime.context.api_linkDevices('GYM_studio', [equipmentId]);
+  assert.equal(linked.ok, true, JSON.stringify(linked));
+  assert.equal(linked.data.saved, 1);
 });

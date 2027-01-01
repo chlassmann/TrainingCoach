@@ -83,6 +83,13 @@ test('cache replay appends queued rows after the latest full table instead of ov
         persisted: { metaUpdatedAt: 'T2' },
       };
     },
+    loadTableFresh: async (_token, _uid, title) => {
+      loads.push(title);
+      return {
+        values: [['Id', 'Value'], ['a', '1'], ['b', '2'], ['x', 'latest']],
+        persistedState: new Map([['AppLog', { metaUpdatedAt: 'T2' }]]),
+      };
+    },
     saveTables: async () => {},
     createRuntime: (snapshot, ownerEmail) => createGasRuntimeFromSnapshot([], snapshot, ownerEmail),
     isSystemTable: (title) => title.startsWith('_sys_'),
@@ -117,4 +124,83 @@ test('lazy meta updates keep the sheet lazy and advance its virtual row count', 
   assert.throws(() => sh.getRange(2, 1, 1, 3).getValues(), /not loaded/);
   sh.getRange(9, 1, 1, 3).setValues([['n', '8', 'x']]);
   assert.equal(runtime.getLazyAppends()[0].baseRowCount, 8);
+});
+
+test('a transient lazy load failure preserves the cache entry and queued appends for retry', async () => {
+  let attempts = 0;
+  const failFirst = () => {
+    attempts++;
+    if (attempts === 1) throw new Error('temporarily unavailable');
+  };
+  const cache = createWorkspaceCache({
+    hydrate: async () => lazySnapshot(),
+    listChanged: async () => ({ docs: [], readTime: 'C2' }),
+    loadTableFromMetaDoc: async () => {
+      failFirst();
+      return {
+        tableId: 'AppLog',
+        title: 'AppLog',
+        values: [['Id', 'Value'], ['a', '1']],
+        persisted: { metaUpdatedAt: 'T2' },
+      };
+    },
+    loadTableFresh: async () => {
+      failFirst();
+      return {
+        values: [['Id', 'Value'], ['a', '1']],
+        persistedState: new Map([['AppLog', { metaUpdatedAt: 'T2' }]]),
+      };
+    },
+    saveTables: async () => {},
+    createRuntime: (snapshot, ownerEmail) => createGasRuntimeFromSnapshot([], snapshot, ownerEmail),
+    isSystemTable: (title) => title.startsWith('_sys_'),
+    systemPropsTable: '_sys_props',
+    notInitialized: () => new Error('not initialized'),
+    log: { warn: () => {} },
+  });
+  const entry = cache.adopt('u1', lazySnapshot(), 'owner@example.com');
+  const sh = entry.runtime.spreadsheet.getSheetByName('AppLog');
+  sh.getRange(4, 1, 1, 2).setValues([['c', '3']]);
+  await assert.rejects(cache.applyLazyAppends('u1', 'tok'), /temporarily unavailable/);
+  assert.equal(cache.peek('u1'), entry);
+  assert.equal(entry.runtime.getLazyAppends().length, 1);
+  const mutations = await cache.applyLazyAppends('u1', 'tok');
+  assert.equal(mutations.length, 1);
+  assert.deepEqual(sh._getRawMatrix(), [['Id', 'Value'], ['a', '1'], ['c', '3']]);
+  assert.equal(entry.runtime.getLazyAppends().length, 0);
+});
+
+test('a forced refresh saves queued lazy appends before replacing the cache entry', async () => {
+  /** @type {any[]} */ const saves = [];
+  let hydrates = 0;
+  const cache = createWorkspaceCache({
+    hydrate: async () => {
+      hydrates++;
+      return lazySnapshot();
+    },
+    listChanged: async () => ({ docs: [], readTime: 'C2' }),
+    loadTableFromMetaDoc: async () => {
+      throw new Error('stale meta path must not be used');
+    },
+    loadTableFresh: async () => ({
+      values: [['Id', 'Value'], ['a', '1']],
+      persistedState: new Map([['AppLog', { metaUpdatedAt: 'T2' }]]),
+    }),
+    saveTables: async (_token, _uid, tables) => {
+      saves.push(tables.map((tab) => ({ title: tab.title, values: tab.values })));
+    },
+    createRuntime: (snapshot, ownerEmail) => createGasRuntimeFromSnapshot([], snapshot, ownerEmail),
+    isSystemTable: (title) => title.startsWith('_sys_'),
+    systemPropsTable: '_sys_props',
+    notInitialized: () => new Error('not initialized'),
+    log: { warn: () => {} },
+  });
+  const entry = cache.adopt('u1', lazySnapshot(), 'owner@example.com');
+  const sh = entry.runtime.spreadsheet.getSheetByName('AppLog');
+  sh.getRange(4, 1, 1, 2).setValues([['c', '3']]);
+  await cache.get('u1', 'tok', 'owner@example.com', { force: true });
+  assert.equal(hydrates, 1);
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0][0].title, 'AppLog');
+  assert.deepEqual(saves[0][0].values, [['Id', 'Value'], ['a', '1'], ['c', '3']]);
 });

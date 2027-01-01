@@ -11,10 +11,10 @@ import {
   SAFETY_HYDRATE_MS,
 } from '../workspace_cache.mjs';
 
-/** @param {{ listChanged?: any, saveTables?: any, hydrate?: any }} [over] */
+/** @param {{ listChanged?: any, saveTables?: any, hydrate?: any, loadTableFresh?: any }} [over] */
 function setup(over = {}) {
   let t = 1_000_000;
-  const calls = { hydrate: 0, listChanged: 0, loadMeta: /** @type {string[]} */ ([]), previous: /** @type {any[]} */ ([]), saved: /** @type {string[][]} */ ([]), since: /** @type {string[]} */ ([]) };
+  const calls = { hydrate: 0, listChanged: 0, loadMeta: /** @type {string[]} */ ([]), freshMeta: /** @type {string[]} */ ([]), previous: /** @type {any[]} */ ([]), saved: /** @type {string[][]} */ ([]), since: /** @type {string[]} */ ([]) };
   /** @type {Array<[string, any[][]]>} */
   const replaced = [];
   const metaUpdates = [];
@@ -47,6 +47,13 @@ function setup(over = {}) {
       calls.previous.push(previous);
       return { tableId: doc.id, title: doc.data.tableName, values: [['new']], persisted: { metaUpdatedAt: doc.data.updatedAt } };
     },
+    loadTableFresh:
+      over.loadTableFresh ||
+      (async (_i, _u, title) => {
+        calls.freshMeta.push(title);
+        calls.loadMeta.push(title);
+        return { values: [['new']], persistedState: new Map([[title, { metaUpdatedAt: 'T1' }]]) };
+      }),
     saveTables:
       over.saveTables ||
       (async (_i, _u, tables) => {
@@ -243,8 +250,27 @@ test('lazy tables load only on demand and only once', async () => {
   assert.equal(s.cache.peek('u').lazyTables.get('AppLog').loaded, true);
 });
 
+test('a lazy load fetches current table metadata before reading chunks', async () => {
+  let freshCalls = 0;
+  const s = lazySetup({
+    loadTableFresh: async () => {
+      freshCalls++;
+      return {
+        values: [['Id'], ['stored-after-hydrate']],
+        persistedState: new Map([['AppLog', { metaUpdatedAt: 'T2' }]]),
+      };
+    },
+  });
+  await s.cache.get('u', 'tok', 'e');
+  await s.cache.ensureTables('u', 'tok', ['AppLog']);
+  assert.equal(freshCalls, 1);
+  assert.deepEqual(s.replaced, [['AppLog', [['Id'], ['stored-after-hydrate']]]]);
+  assert.equal(s.cache.peek('u').persistedState.get('AppLog').metaUpdatedAt, 'T2');
+});
+
 test('a foreign change updates an unloaded lazy table meta without reading its chunks', async () => {
   const s = lazySetup({
+    loadTableFresh: async () => ({ values: [['new']], persistedState: new Map([['AppLog', { metaUpdatedAt: 'T2' }]]) }),
     listChanged: async () => ({
       docs: [{ id: 'AppLog', data: { tableName: 'AppLog', headers: ['Id', 'Value'], rowCount: 75, updatedAt: 'T2' } }],
       readTime: 'C2',
@@ -256,8 +282,21 @@ test('a foreign change updates an unloaded lazy table meta without reading its c
   assert.deepEqual(s.calls.loadMeta, []);
   assert.deepEqual(s.metaUpdates, [['AppLog', [['Id', 'Value']], 76, 26]]);
   await s.cache.ensureTables('u', 'tok', ['AppLog']);
-  assert.deepEqual(s.calls.loadMeta, ['AppLog']);
+  assert.deepEqual(s.replaced, [['AppLog', [['new']]]]);
   assert.equal(s.cache.peek('u').persistedState.get('AppLog').metaUpdatedAt, 'T2');
+});
+
+test('touch advances the change cursor monotonically to the latest saved meta timestamp', async () => {
+  const s = setup();
+  await s.cache.get('u', 'tok', 'e');
+  const entry = /** @type {any} */ (s.cache.peek('u'));
+  entry.syncCursor = '2026-01-01T00:00:00.000Z';
+  entry.persistedState.get('Sets').metaUpdatedAt = '2026-01-02T00:00:00.000Z';
+  s.cache.touch('u');
+  assert.equal(entry.syncCursor, '2026-01-02T00:00:00.000Z');
+  entry.persistedState.get('Sets').metaUpdatedAt = '2025-01-01T00:00:00.000Z';
+  s.cache.touch('u');
+  assert.equal(entry.syncCursor, '2026-01-02T00:00:00.000Z');
 });
 
 test('a forced reload saves pending unsaved tables first instead of dropping them', async () => {

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PIN_FILE, resolveFirebaseConfig } from './firebase_config.mjs';
+import { EQUIPMENT_CATALOG_MARKER, catalogReviewSeedValues, equipmentCatalogSeedValues } from './catalog_seed.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -584,6 +585,15 @@ export async function getWorkspaceDoc(idToken, uid) {
 }
 
 /**
+ * @param {any} workspace
+ * @param {{tabs?: any[]}|null} [snapshot]
+ * @returns {boolean}
+ */
+export function workspaceHasUserData(workspace, snapshot = null) {
+  return Boolean(Number(workspace?.tabCount || 0) > 0 || (snapshot?.tabs || []).length > 0);
+}
+
+/**
  * Create or update the root workspace document `/users/{uid}` using server timestamps.
  * @param {string} idToken
  * @param {{ uid: string, email: string, name: string }} user
@@ -731,13 +741,14 @@ async function hydrateTableDoc(idToken, uid, tDoc, previous = null) {
   if (
     validDeclaredChunkIndexes &&
     previous?.chunks instanceof Map &&
-    previous.metaUpdatedAt &&
-    Number.isFinite(Date.parse(previous.metaUpdatedAt))
+    previous.chunks.size > 1 &&
+    previous.chunkReadAt &&
+    Number.isFinite(Date.parse(previous.chunkReadAt))
   ) {
     let changedDocs = [];
     if (declaredChunkIndexes.length) {
       try {
-        changedDocs = await readChunks(String(previous.metaUpdatedAt), 'listChangedChunks');
+        changedDocs = await readChunks(String(previous.chunkReadAt), 'listChangedChunks');
       } catch (err) {
         if (![400, 412].includes(err?.status)) throw err;
         changedDocs = await readChunks();
@@ -787,12 +798,13 @@ async function hydrateTableDoc(idToken, uid, tDoc, previous = null) {
     tableName: String(t.tableName || tableId),
     metaHash: payload.metaHash,
     metaUpdatedAt: String(t.updatedAt || ''),
+    chunkReadAt: String(t.updatedAt || ''),
     metaLayoutStored: Boolean(validDeclaredChunkIndexes),
     chunkHashes,
     existingChunks,
     chunkSizes,
     chunkIndexes,
-    chunks: new Map(parsedChunks.map((c) => [c.chunkIndex, c])),
+    chunks: new Map(parsedChunks.length > 1 ? parsedChunks.map((c) => [c.chunkIndex, c]) : []),
   };
 
   return {
@@ -1040,7 +1052,7 @@ export async function loadSingleTableIfChanged(idToken, uid, title, cached) {
  * @param {string} idToken
  * @param {string} uid
  * @param {Array<{ title: string, values: any[][], headDeleted?: number }>} tables  headDeleted: data rows removed at the top since the last save
- * @param {Map<string, { exists: boolean, tableName: string, metaHash: string, chunkHashes: Map<number, string>, existingChunks: Set<number>, chunkSizes?: Map<number, number>, metaUpdatedAt?: string }>} persistedState
+ * @param {Map<string, { exists: boolean, tableName: string, metaHash: string, chunkHashes: Map<number, string>, existingChunks: Set<number>, chunkSizes?: Map<number, number>, metaUpdatedAt?: string, chunkReadAt?: string, chunkIndexes?: number[], metaLayoutStored?: boolean, chunks?: Map<number, any> }>} persistedState
  */
 export async function saveTablesToFirestore(idToken, uid, tables, persistedState) {
   /** New TableMeta docs: committed first (old rules: parentTableOwned() needs the meta doc before its chunks). */
@@ -1157,7 +1169,13 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
         });
         writeRef = { list: metaUpdateWrites, idx: metaUpdateWrites.length - 1, tIdx: 0 };
       }
-    } else if (prev.metaHash !== payload.metaHash || !prev.metaLayoutStored) {
+    } else if (
+      prev.metaHash !== payload.metaHash ||
+      !prev.metaLayoutStored ||
+      !Array.isArray(prev.chunkIndexes) ||
+      prev.chunkIndexes.length !== payload.chunkIndexes.length ||
+      prev.chunkIndexes.some((idx, i) => idx !== payload.chunkIndexes[i])
+    ) {
       metaUpdateWrites.push({
         update: {
           name: metaDocName,
@@ -1200,8 +1218,9 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
           existingChunks: nextChunks,
           chunkSizes: nextSizes,
           chunkIndexes: payload.chunkIndexes,
-          chunks: new Map(payload.chunks.map((chunk) => [chunk.chunkIndex, chunk])),
+          chunks: new Map(payload.chunks.length > 1 ? payload.chunks.map((chunk) => [chunk.chunkIndex, chunk]) : []),
           metaUpdatedAt: prev?.metaUpdatedAt || '',
+          chunkReadAt: prev?.chunkReadAt || '',
         },
       });
     }
@@ -1367,6 +1386,7 @@ export function buildDefaultSeedTabs(schemaTabs) {
   };
 
   appendObjects('Config', [
+    { Key: EQUIPMENT_CATALOG_MARKER, Value: '1', Type: 'text', Description: 'Einmaliger EquipmentCatalog-Standardseed', Updated_At: nowIso, Rev: 1 },
     { Key: 'plan.lower_muscles', Value: '["quads","hamstrings","glutes","calves"]', Type: 'json', Description: 'Unterkörper-Muskelgruppen für Split- und Tagesplanung', Updated_At: nowIso, Rev: 1 },
     { Key: 'outlook_enabled', Value: 'TRUE', Type: 'bool', Description: 'Ausblick-Planung aktivieren', Updated_At: nowIso, Rev: 1 },
     { Key: 'llm_budget_eur', Value: '20', Type: 'num', Description: 'Monatsbudget LLM in EUR', Updated_At: nowIso, Rev: 1 },
@@ -1500,6 +1520,13 @@ export function buildDefaultSeedTabs(schemaTabs) {
   appendObjects('Gyms', [
     { Gym_ID: 'GYM_studio', Name: 'Hauptstudio', Equipment_Class: 'commercial', Has_Rack: 'TRUE', Brands: '', Quirks: '', Known_Devices: '', Active: 'TRUE', Rev: 1 },
   ]);
+
+  for (const tabName of ['Exercises', 'ExerciseMuscle', 'ExerciseAlias']) {
+    const tab = byName.get(tabName);
+    if (tab) tab.values = catalogReviewSeedValues(schemaTabs, tabName, nowIso, tab.values[0] || []);
+  }
+  const equipmentCatalog = byName.get('EquipmentCatalog');
+  if (equipmentCatalog) equipmentCatalog.values = equipmentCatalogSeedValues(schemaTabs, equipmentCatalog.values[0] || []);
 
   return tabs;
 }

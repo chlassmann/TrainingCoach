@@ -63,6 +63,20 @@ test('a row edit without rowCount change touches the meta doc after the chunk wr
   assert.notEqual(state.get('Sets').metaUpdatedAt, firstUpdatedAt, 'own write recognised by the returned updatedAt');
 });
 
+test('a local save preserves the conservative chunk read watermark', async () => {
+  const state = new Map();
+  let m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'Sets', values: table(3) }], state);
+  m.restore();
+  state.get('Sets').chunkReadAt = '2026-01-01T00:00:00.000Z';
+
+  m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'Sets', values: table(3, 'y') }], state);
+  m.restore();
+  assert.equal(state.get('Sets').chunkReadAt, '2026-01-01T00:00:00.000Z');
+  assert.notEqual(state.get('Sets').metaUpdatedAt, state.get('Sets').chunkReadAt);
+});
+
 test('nothing changed -> no write at all', async () => {
   const state = new Map();
   let m = mockFetch(() => {});
@@ -74,13 +88,25 @@ test('nothing changed -> no write at all', async () => {
   assert.equal(m.commits.length, 0);
 });
 
+test('raw chunk copies are retained only for multi-chunk incremental reloads', async () => {
+  const state = new Map();
+  let m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'Sets', values: table(3) }], state);
+  m.restore();
+  assert.equal(state.get('Sets').chunks.size, 0);
+  m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: table(301) }], state);
+  m.restore();
+  assert.equal(state.get('AppLog').chunks.size, 3);
+});
+
 test('a legacy diff state gets chunkIndexes with one meta-only migration write', async () => {
   const state = new Map();
   let m = mockFetch(() => {});
   await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: table(3) }], state);
   m.restore();
   assert.deepEqual(state.get('AppLog').chunkIndexes, [0]);
-  assert.equal(state.get('AppLog').chunks.size, 1);
+  assert.equal(state.get('AppLog').chunks.size, 0);
   delete state.get('AppLog').metaLayoutStored;
 
   m = mockFetch(() => {});
@@ -183,6 +209,35 @@ test('far-advanced chunk indices are renumbered from 0 (rules allow chunkIndex <
   assert.equal(layoutFromPrevious({ chunkSizes: new Map([[501, 10], [502, 150]]) }), null);
   assert.deepEqual(layoutFromPrevious({ chunkSizes: new Map([[3, 10], [4, 150], [5, 20]]) }), { start: 3, sizes: [10, 150] });
   assert.deepEqual(layoutFromPrevious({ chunkSizes: new Map([[0, 150], [1, 150]]) }, 160), { start: 1, sizes: [] });
+});
+
+test('renumbering a hydrated chunk layout updates chunkIndexes even when the meta hash is unchanged', async () => {
+  const values = table(3);
+  const payload = matrixToTablePayload('AppLog', values, null);
+  const rows = payload.chunks[0].rows;
+  const state = new Map([['AppLog', {
+    exists: true,
+    tableName: 'AppLog',
+    metaHash: payload.metaHash,
+    metaLayoutStored: true,
+    metaUpdatedAt: '2026-01-02T00:00:00.000Z',
+    chunkReadAt: '2026-01-01T00:00:00.000Z',
+    chunkHashes: new Map([[501, chunkHash(rows)]]),
+    existingChunks: new Set([501]),
+    chunkSizes: new Map([[501, rows.length]]),
+    chunkIndexes: [501],
+    chunks: new Map([[501, { chunkIndex: 501, rows }]]),
+  }]]);
+  const m = mockFetch(() => {});
+  try {
+    await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values }], state);
+    const metaWrite = m.commits.flat().find((w) => kind(w) === 'meta');
+    assert.ok(metaWrite.updateMask.fieldPaths.includes('chunkIndexes'));
+    assert.deepEqual(metaWrite.update.fields.chunkIndexes.arrayValue.values, [{ integerValue: '0' }]);
+    assert.deepEqual(/** @type {any} */ (state.get('AppLog')).chunkIndexes, [0]);
+  } finally {
+    m.restore();
+  }
 });
 
 test('a layout that would push chunkIndex past 1000 is renumbered from 0 instead of failing in the rules', () => {
