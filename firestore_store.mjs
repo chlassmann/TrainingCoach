@@ -512,9 +512,10 @@ export function matrixToTablePayload(tabName, matrix, layout = null) {
   }
 
   const cleanName = String(tabName || '').trim().slice(0, 128) || 'Tab';
+  const chunkIndexes = chunks.map((chunk) => chunk.chunkIndex);
   const metaHash = crypto
     .createHash('sha1')
-    .update(JSON.stringify({ tableName: cleanName, headers, rowCount: trimmedData.length, chunkCount: chunks.length }))
+    .update(JSON.stringify({ tableName: cleanName, headers, rowCount: trimmedData.length, chunkCount: chunks.length, chunkIndexes }))
     .digest('hex');
 
   return {
@@ -523,6 +524,7 @@ export function matrixToTablePayload(tabName, matrix, layout = null) {
     headers,
     rowCount: trimmedData.length,
     chunkCount: chunks.length,
+    chunkIndexes,
     chunkSize: CHUNK_SIZE,
     metaHash,
     chunks,
@@ -670,50 +672,92 @@ async function mapPool(items, concurrency, worker) {
 
 /**
  * Load one TableMeta document plus its chunks into a sheet matrix and the chunk-diff state used by saveTablesToFirestore.
- * @param {string} idToken @param {string} uid @param {{id: string, data: any}} tDoc
+ * @param {string} idToken @param {string} uid @param {{id: string, data: any}} tDoc @param {any} [previous]
  */
-async function hydrateTableDoc(idToken, uid, tDoc) {
+async function hydrateTableDoc(idToken, uid, tDoc, previous = null) {
   const t = tDoc.data;
   const tableId = tDoc.id;
   const chunkCount = Number(t.chunkCount || 0);
-  let chunkDocs = [];
-  if (chunkCount > 0) {
-    chunkDocs = await runQuery(
+  const readChunks = async (sinceIso = '', label = 'listChunks') => {
+    const filters = [
+      {
+        fieldFilter: {
+          field: { fieldPath: 'ownerId' },
+          op: 'EQUAL',
+          value: { stringValue: uid },
+        },
+      },
+      {
+        fieldFilter: {
+          field: { fieldPath: 'tableId' },
+          op: 'EQUAL',
+          value: { stringValue: tableId },
+        },
+      },
+    ];
+    if (sinceIso) {
+      filters.push({
+        fieldFilter: {
+          field: { fieldPath: 'updatedAt' },
+          op: 'GREATER_THAN',
+          value: { timestampValue: sinceIso },
+        },
+      });
+    }
+    return runQuery(
       idToken,
       `users/${encodeURIComponent(uid)}/tables/${encodeURIComponent(tableId)}`,
       {
         from: [{ collectionId: 'chunks' }],
-        where: {
-          compositeFilter: {
-            op: 'AND',
-            filters: [
-              {
-                fieldFilter: {
-                  field: { fieldPath: 'ownerId' },
-                  op: 'EQUAL',
-                  value: { stringValue: uid },
-                },
-              },
-              {
-                fieldFilter: {
-                  field: { fieldPath: 'tableId' },
-                  op: 'EQUAL',
-                  value: { stringValue: tableId },
-                },
-              },
-            ],
-          },
-        },
+        where: { compositeFilter: { op: 'AND', filters } },
         limit: 1000,
       },
-      `listChunks:${tableId}`
+      `${label}:${tableId}`
     );
-  }
-
-  const parsedChunks = chunkDocs.map((cDoc) => ({
+  };
+  const parseChunk = (cDoc) => ({
     chunkIndex: Number(cDoc.data.chunkIndex || 0),
     rows: Array.isArray(cDoc.data.rows) ? cDoc.data.rows : [],
-  }));
+  });
+  const declaredChunkIndexes = Array.isArray(t.chunkIndexes) ? t.chunkIndexes.map(Number) : null;
+  const validDeclaredChunkIndexes =
+    declaredChunkIndexes &&
+    declaredChunkIndexes.length === chunkCount &&
+    new Set(declaredChunkIndexes).size === declaredChunkIndexes.length &&
+    declaredChunkIndexes.every((idx) => Number.isInteger(idx) && idx >= 0 && idx <= 1000);
+  let parsedChunks = null;
+
+  if (
+    validDeclaredChunkIndexes &&
+    previous?.chunks instanceof Map &&
+    previous.metaUpdatedAt &&
+    Number.isFinite(Date.parse(previous.metaUpdatedAt))
+  ) {
+    const changedDocs = declaredChunkIndexes.length
+      ? await readChunks(String(previous.metaUpdatedAt), 'listChangedChunks')
+      : [];
+    if (changedDocs.length < 1000) {
+      const merged = new Map(previous.chunks);
+      const declared = new Set(declaredChunkIndexes);
+      for (const idx of merged.keys()) {
+        if (!declared.has(idx)) merged.delete(idx);
+      }
+      for (const cDoc of changedDocs) {
+        const chunk = parseChunk(cDoc);
+        merged.set(chunk.chunkIndex, chunk);
+      }
+      const expected = declaredChunkIndexes.slice().sort((a, b) => a - b);
+      if (merged.size === expected.length && expected.every((idx) => merged.has(idx))) {
+        parsedChunks = expected.map((idx) => merged.get(idx));
+      }
+    }
+  }
+
+  if (!parsedChunks) {
+    const chunkDocs = chunkCount > 0 ? await readChunks() : [];
+    parsedChunks = chunkDocs.map(parseChunk);
+  }
+
   const matrix = tableDocsToMatrix(
     { headers: Array.isArray(t.headers) ? t.headers : [], rowCount: Number(t.rowCount || 0) },
     parsedChunks
@@ -730,14 +774,18 @@ async function hydrateTableDoc(idToken, uid, tDoc) {
   }
   // metaHash with the stored layout, so chunkCount matches what the next save produces (no spurious meta write)
   const payload = matrixToTablePayload(String(t.tableName || tableId), matrix, layoutFromPrevious({ chunkSizes }));
+  const chunkIndexes = parsedChunks.map((c) => c.chunkIndex).sort((a, b) => a - b);
   const persisted = {
     exists: true,
     tableName: String(t.tableName || tableId),
     metaHash: payload.metaHash,
     metaUpdatedAt: String(t.updatedAt || ''),
+    metaLayoutStored: Boolean(validDeclaredChunkIndexes),
     chunkHashes,
     existingChunks,
     chunkSizes,
+    chunkIndexes,
+    chunks: new Map(parsedChunks.map((c) => [c.chunkIndex, c])),
   };
 
   return {
@@ -926,10 +974,10 @@ export async function listChangedTables(idToken, uid, sinceIso) {
 
 /**
  * Load one table from an already fetched meta doc (change check result): its chunks become a sheet matrix plus diff state.
- * @param {string} idToken @param {string} uid @param {{id: string, data: any}} tDoc
+ * @param {string} idToken @param {string} uid @param {{id: string, data: any}} tDoc @param {any} [previous]
  */
-export async function loadTableFromMetaDoc(idToken, uid, tDoc) {
-  const tab = await hydrateTableDoc(idToken, uid, tDoc);
+export async function loadTableFromMetaDoc(idToken, uid, tDoc, previous = null) {
+  const tab = await hydrateTableDoc(idToken, uid, tDoc, previous);
   return { tableId: tab.tableId, title: tab.title, values: tab.values, persisted: tab.persisted };
 }
 
@@ -958,7 +1006,7 @@ export async function loadSingleTableIfChanged(idToken, uid, title, cached) {
   if (cached && known && known === String(meta.data.updatedAt || '')) {
     return { values: cached.values, persistedState: cached.persistedState, unchanged: true };
   }
-  const tab = await hydrateTableDoc(idToken, uid, meta);
+  const tab = await hydrateTableDoc(idToken, uid, meta, cached?.persistedState.get(tableId) || null);
   return { values: tab.values, persistedState: new Map([[tab.tableId, tab.persisted]]), unchanged: false };
 }
 
@@ -1065,6 +1113,7 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
             headers: payload.headers,
             rowCount: payload.rowCount,
             chunkCount: payload.chunkCount,
+            chunkIndexes: payload.chunkIndexes,
             chunkSize: payload.chunkSize,
           }),
         },
@@ -1085,7 +1134,7 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
         });
         writeRef = { list: metaUpdateWrites, idx: metaUpdateWrites.length - 1, tIdx: 0 };
       }
-    } else if (prev.metaHash !== payload.metaHash) {
+    } else if (prev.metaHash !== payload.metaHash || !prev.metaLayoutStored) {
       metaUpdateWrites.push({
         update: {
           name: metaDocName,
@@ -1094,11 +1143,12 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
             headers: payload.headers,
             rowCount: payload.rowCount,
             chunkCount: payload.chunkCount,
+            chunkIndexes: payload.chunkIndexes,
             chunkSize: payload.chunkSize,
           }),
         },
         updateMask: {
-          fieldPaths: ['tableName', 'headers', 'rowCount', 'chunkCount', 'chunkSize'],
+          fieldPaths: ['tableName', 'headers', 'rowCount', 'chunkCount', 'chunkIndexes', 'chunkSize'],
         },
         updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
       });
@@ -1122,9 +1172,12 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
           exists: true,
           tableName: payload.tableName,
           metaHash: payload.metaHash,
+          metaLayoutStored: true,
           chunkHashes: nextHashes,
           existingChunks: nextChunks,
           chunkSizes: nextSizes,
+          chunkIndexes: payload.chunkIndexes,
+          chunks: new Map(payload.chunks.map((chunk) => [chunk.chunkIndex, chunk])),
           metaUpdatedAt: prev?.metaUpdatedAt || '',
         },
       });

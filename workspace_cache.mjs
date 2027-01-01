@@ -32,7 +32,7 @@ export const CHANGE_QUERY_LIMIT = 200;
  * @param {{
  *   hydrate: (idToken: string, uid: string) => Promise<any>,
  *   listChanged: (idToken: string, uid: string, sinceIso: string) => Promise<{ docs: Array<{id: string, data: any}>, readTime: string }>,
- *   loadTableFromMetaDoc: (idToken: string, uid: string, doc: {id: string, data: any}) => Promise<{ tableId: string, title: string, values: any[][], persisted: any }>,
+ *   loadTableFromMetaDoc: (idToken: string, uid: string, doc: {id: string, data: any}, previous?: any) => Promise<{ tableId: string, title: string, values: any[][], persisted: any }>,
  *   saveTables: (idToken: string, uid: string, tables: Array<{ title: string, values: any[][] }>, persistedState: Map<string, any>) => Promise<any>,
  *   createRuntime: (snapshot: any, ownerEmail: string) => any,
  *   isSystemTable: (title: string) => boolean,
@@ -114,7 +114,7 @@ export function createWorkspaceCache(deps) {
         if (title === deps.systemPropsTable) return 'full';
         continue; // other system tables (client state) are not part of the runtime
       }
-      const tab = await deps.loadTableFromMetaDoc(idToken, uid, doc);
+      const tab = await deps.loadTableFromMetaDoc(idToken, uid, doc, entry.persistedState.get(doc.id) || null);
       entry.runtime.replaceSheetData(tab.title, tab.values);
       entry.persistedState.set(tab.tableId, tab.persisted);
     }

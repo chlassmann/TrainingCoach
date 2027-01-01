@@ -80,8 +80,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'ownerId', 'tableName', 'headers', 'rowCount',
-          'chunkCount', 'chunkSize', 'createdAt', 'updatedAt'
+          'chunkCount', 'chunkIndexes', 'chunkSize', 'createdAt', 'updatedAt'
         ]) &&
+        (!('chunkIndexes' in data) || (data.chunkIndexes is list && data.chunkIndexes.size() <= 1000)) &&
         isValidId(data.ownerId) &&
         data.ownerId == request.auth.uid &&
         data.ownerId == userId &&
@@ -170,7 +171,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'tableName', 'headers', 'rowCount', 'chunkCount', 'chunkSize', 'updatedAt'
+            'tableName', 'headers', 'rowCount', 'chunkCount', 'chunkIndexes', 'chunkSize', 'updatedAt'
           ]);
 
         allow delete: if isOwner(userId) &&

@@ -14,7 +14,7 @@ import {
 /** @param {{ listChanged?: any, saveTables?: any }} [over] */
 function setup(over = {}) {
   let t = 1_000_000;
-  const calls = { hydrate: 0, listChanged: 0, loadMeta: /** @type {string[]} */ ([]), saved: /** @type {string[][]} */ ([]), since: /** @type {string[]} */ ([]) };
+  const calls = { hydrate: 0, listChanged: 0, loadMeta: /** @type {string[]} */ ([]), previous: /** @type {any[]} */ ([]), saved: /** @type {string[][]} */ ([]), since: /** @type {string[]} */ ([]) };
   /** @type {Array<[string, any[][]]>} */
   const replaced = [];
   const runtime = {
@@ -39,8 +39,9 @@ function setup(over = {}) {
         calls.since.push(since);
         return { docs: [], readTime: '2026-12-31T10:00:00.000Z' };
       }),
-    loadTableFromMetaDoc: async (_i, _u, doc) => {
+    loadTableFromMetaDoc: async (_i, _u, doc, previous) => {
       calls.loadMeta.push(doc.id);
+      calls.previous.push(previous);
       return { tableId: doc.id, title: doc.data.tableName, values: [['new']], persisted: { metaUpdatedAt: doc.data.updatedAt } };
     },
     saveTables:
@@ -94,6 +95,17 @@ test('own writes are skipped, a foreign change reloads only that table', async (
   assert.deepEqual(s.replaced, [['Sessions', [['new']]]]);
   assert.equal(s.cache.peek('u')?.persistedState.get('Sessions').metaUpdatedAt, 'T5');
   assert.equal(s.calls.hydrate, 1);
+});
+
+test('a changed table receives its previous diff state for an incremental chunk reload', async () => {
+  const s = setup({
+    listChanged: async () => ({ docs: [{ id: 'Sets', data: { tableName: 'Sets', updatedAt: 'T2' } }], readTime: 'C2' }),
+  });
+  await s.cache.get('u', 'tok', 'e');
+  s.advance(CHECK_INTERVAL_MS);
+  await s.cache.get('u', 'tok', 'e');
+  assert.equal(s.calls.previous.length, 1);
+  assert.equal(s.calls.previous[0].metaUpdatedAt, 'T1');
 });
 
 test('a changed Script Properties table forces a full hydrate', async () => {

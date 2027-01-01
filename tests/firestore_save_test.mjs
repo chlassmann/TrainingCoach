@@ -74,6 +74,25 @@ test('nothing changed -> no write at all', async () => {
   assert.equal(m.commits.length, 0);
 });
 
+test('a legacy diff state gets chunkIndexes with one meta-only migration write', async () => {
+  const state = new Map();
+  let m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: table(3) }], state);
+  m.restore();
+  assert.deepEqual(state.get('AppLog').chunkIndexes, [0]);
+  assert.equal(state.get('AppLog').chunks.size, 1);
+  delete state.get('AppLog').metaLayoutStored;
+
+  m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: table(3) }], state);
+  m.restore();
+  const flat = m.commits.flat();
+  assert.deepEqual(flat.map(kind), ['meta']);
+  assert.ok(flat[0].updateMask.fieldPaths.includes('chunkIndexes'));
+  assert.deepEqual(flat[0].update.fields.chunkIndexes.arrayValue.values, [{ integerValue: '0' }]);
+  assert.equal(state.get('AppLog').metaLayoutStored, true);
+});
+
 test('a failed commit leaves the diff state unchanged, so the next save writes the chunk again', async () => {
   const state = new Map();
   let m = mockFetch(() => {});

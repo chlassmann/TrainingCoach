@@ -104,6 +104,10 @@
           "type": "integer",
           "description": "Number of chunk documents currently stored under this table."
         },
+        "chunkIndexes": {
+          "type": "array",
+          "description": "Ordered chunk document indexes, including gaps left by retention."
+        },
         "chunkSize": {
           "type": "integer",
           "description": "Maximum rows stored per chunk document (1..150)."
