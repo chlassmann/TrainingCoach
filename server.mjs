@@ -11,6 +11,7 @@ import {
   flushRuntimeMutationsToFirestore,
   fsUsageStats,
   getWorkspaceDoc,
+  hasWorkspaceTables,
   hydrateFirestoreWorkspace,
   isSystemTable,
   listChangedTables,
@@ -500,6 +501,9 @@ app.post('/api/db/seed-default', async (req, res) => {
       const existingWorkspace = await getWorkspaceDoc(auth.idToken, auth.user.uid);
       if (workspaceHasUserData(existingWorkspace)) {
         throw new FirestoreApiError(409, 'Die Firestore-Datenbank ist bereits initialisiert. Der Standard-Seed würde vorhandene Daten überschreiben.');
+      }
+      if (await hasWorkspaceTables(auth.idToken, auth.user.uid)) {
+        throw new FirestoreApiError(409, 'Die Firestore-Datenbank enthält bereits Tabellen. Der Standard-Seed wurde nicht ausgeführt.');
       }
       const existingSnap = await hydrateFirestoreWorkspace(auth.idToken, auth.user.uid, { lazyTables: [] });
       if (workspaceHasUserData(existingWorkspace, existingSnap)) {

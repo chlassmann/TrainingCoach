@@ -184,7 +184,7 @@ test('a forced refresh saves queued lazy appends before replacing the cache entr
     },
     loadTableFresh: async () => ({
       values: [['Id', 'Value'], ['a', '1']],
-      persistedState: new Map([['AppLog', { metaUpdatedAt: 'T2' }]]),
+      persistedState: new Map([['AppLog', { metaUpdatedAt: '2026-01-02T00:00:00.000Z' }]]),
     }),
     saveTables: async (_token, _uid, tables) => {
       saves.push(tables.map((tab) => ({ title: tab.title, values: tab.values })));
@@ -196,9 +196,11 @@ test('a forced refresh saves queued lazy appends before replacing the cache entr
     log: { warn: () => {} },
   });
   const entry = cache.adopt('u1', lazySnapshot(), 'owner@example.com');
+  entry.syncCursor = '2026-01-01T00:00:00.000Z';
   const sh = entry.runtime.spreadsheet.getSheetByName('AppLog');
   sh.getRange(4, 1, 1, 2).setValues([['c', '3']]);
   await cache.get('u1', 'tok', 'owner@example.com', { force: true });
+  assert.equal(entry.syncCursor, '2026-01-01T00:00:00.000Z');
   assert.equal(hydrates, 1);
   assert.equal(saves.length, 1);
   assert.equal(saves[0][0].title, 'AppLog');

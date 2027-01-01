@@ -69,7 +69,7 @@ test('the runtime migration is idempotent and respects an intentional clear afte
   const dist = assembleDist();
   const tabs = buildDefaultSeedTabs(schemaTabs).map((tab, index) => {
     const values = tab.values.map((row) => row.slice());
-    if (tab.title === 'EquipmentCatalog') values.splice(1);
+    if (tab.title === 'EquipmentCatalog') values.length = 0;
     if (tab.title === 'Config') {
       const markerIndex = values[0].indexOf('Key');
       values.splice(1, values.length - 1, ...values.slice(1).filter((row) => row[markerIndex] !== EQUIPMENT_CATALOG_MARKER));
@@ -92,8 +92,11 @@ test('the runtime migration is idempotent and respects an intentional clear afte
   }, 'owner@example.com');
   const catalog = runtime.spreadsheet.getSheetByName('EquipmentCatalog');
   const config = runtime.spreadsheet.getSheetByName('Config');
+  assert.deepEqual(catalog._getRawMatrix(), []);
   assert.deepEqual(applyEquipmentCatalogSeed(runtime, schemaTabs), { seed: true, mark: true });
   assert.equal(catalog._getRawMatrix().length, 280);
+  assert.deepEqual(catalog._getRawMatrix()[0], equipmentCatalogSeedValues(schemaTabs)[0]);
+  assert.equal(runtime.context.api_catalogSearch('', '').data.devices.length, 279);
   assert.ok(runtime.drainMutations().some((mutation) => mutation.tab === 'EquipmentCatalog'));
   assert.deepEqual(applyEquipmentCatalogSeed(runtime, schemaTabs), { seed: false, mark: true });
   assert.equal(catalog._getRawMatrix().length, 280);

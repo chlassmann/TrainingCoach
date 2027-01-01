@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hydrateFirestoreWorkspace, loadTableFromMetaDoc, workspaceHasUserData } from '../firestore_store.mjs';
+import { hasWorkspaceTables, hydrateFirestoreWorkspace, loadTableFromMetaDoc, workspaceHasUserData } from '../firestore_store.mjs';
 
 function fsValue(value) {
   if (Array.isArray(value)) return { arrayValue: { values: value.map(fsValue) } };
@@ -90,6 +90,34 @@ test('workspace seed guard distinguishes an empty initialization from existing u
   assert.equal(workspaceHasUserData({ tabCount: 0 }, { tabs: [] }), false);
   assert.equal(workspaceHasUserData({ tabCount: 1 }, { tabs: [] }), true);
   assert.equal(workspaceHasUserData({ tabCount: 0 }, { tabs: [{ title: 'Sets' }] }), true);
+});
+
+test('workspace seed guard detects surviving table metadata without a root document', async () => {
+  const real = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify([{ document: tableDoc('Sets', [0]), readTime: '2026-01-01T00:00:00.000Z' }]),
+    };
+  };
+  try {
+    assert.equal(await hasWorkspaceTables('tok', 'u1'), true);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /users\/u1:runQuery$/);
+    assert.equal(calls[0].init.method, 'POST');
+    const query = JSON.parse(calls[0].init.body).structuredQuery;
+    assert.equal(query.limit, 1);
+    assert.deepEqual(query.where.fieldFilter, {
+      field: { fieldPath: 'ownerId' },
+      op: 'EQUAL',
+      value: { stringValue: 'u1' },
+    });
+  } finally {
+    globalThis.fetch = real;
+  }
 });
 
 test('workspace hydrate reads lazy table meta without reading its chunks', async () => {

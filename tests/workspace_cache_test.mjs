@@ -286,17 +286,14 @@ test('a foreign change updates an unloaded lazy table meta without reading its c
   assert.equal(s.cache.peek('u').persistedState.get('AppLog').metaUpdatedAt, 'T2');
 });
 
-test('touch advances the change cursor monotonically to the latest saved meta timestamp', async () => {
+test('touch leaves the change cursor tied to completed change queries', async () => {
   const s = setup();
   await s.cache.get('u', 'tok', 'e');
   const entry = /** @type {any} */ (s.cache.peek('u'));
   entry.syncCursor = '2026-01-01T00:00:00.000Z';
   entry.persistedState.get('Sets').metaUpdatedAt = '2026-01-02T00:00:00.000Z';
   s.cache.touch('u');
-  assert.equal(entry.syncCursor, '2026-01-02T00:00:00.000Z');
-  entry.persistedState.get('Sets').metaUpdatedAt = '2025-01-01T00:00:00.000Z';
-  s.cache.touch('u');
-  assert.equal(entry.syncCursor, '2026-01-02T00:00:00.000Z');
+  assert.equal(entry.syncCursor, '2026-01-01T00:00:00.000Z');
 });
 
 test('a forced reload saves pending unsaved tables first instead of dropping them', async () => {

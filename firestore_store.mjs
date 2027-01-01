@@ -593,6 +593,26 @@ export function workspaceHasUserData(workspace, snapshot = null) {
   return Boolean(Number(workspace?.tabCount || 0) > 0 || (snapshot?.tabs || []).length > 0);
 }
 
+export async function hasWorkspaceTables(idToken, uid) {
+  const docs = await runQuery(
+    idToken,
+    `users/${encodeURIComponent(uid)}`,
+    {
+      from: [{ collectionId: 'tables' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'ownerId' },
+          op: 'EQUAL',
+          value: { stringValue: uid },
+        },
+      },
+      limit: 1,
+    },
+    'checkWorkspaceTables'
+  );
+  return docs.length > 0;
+}
+
 /**
  * Create or update the root workspace document `/users/{uid}` using server timestamps.
  * @param {string} idToken

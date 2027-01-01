@@ -166,16 +166,6 @@ export function createWorkspaceCache(deps) {
     }
   }
 
-  /** @param {CacheEntry} entry */
-  function advanceCursor(entry) {
-    let latest = Date.parse(entry.syncCursor);
-    for (const state of entry.persistedState.values()) {
-      const metaMs = Date.parse(state?.metaUpdatedAt || '');
-      if (Number.isFinite(metaMs) && (!Number.isFinite(latest) || metaMs > latest)) latest = metaMs;
-    }
-    if (Number.isFinite(latest)) entry.syncCursor = new Date(latest).toISOString();
-  }
-
   /** @param {CacheEntry} entry @param {string} uid @param {string} idToken */
   async function flushLazyAppends(entry, uid, idToken) {
     const pending = typeof entry.runtime.getLazyAppends === 'function' ? entry.runtime.getLazyAppends() : [];
@@ -196,7 +186,6 @@ export function createWorkspaceCache(deps) {
     }
     for (const title of titles) entry.unsavedTables.delete(title);
     entry.saveFailures = 0;
-    advanceCursor(entry);
     entry.syncedMs = now();
     entry.syncedAt = new Date(entry.syncedMs).toISOString();
   }
@@ -353,7 +342,6 @@ export function createWorkspaceCache(deps) {
     touch(uid) {
       const entry = pool.get(uid);
       if (!entry) return;
-      advanceCursor(entry);
       entry.syncedMs = now(); // fallback mode: like before, a successful write postpones the periodic full hydrate
       entry.syncedAt = new Date(entry.syncedMs).toISOString();
     },

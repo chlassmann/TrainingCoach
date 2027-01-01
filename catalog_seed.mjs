@@ -136,7 +136,7 @@ export function applyEquipmentCatalogSeed(runtime, schemaTabs) {
   const plan = equipmentCatalogMigrationPlan(configValues, catalogValues);
   if (plan.seed) {
     const values = equipmentCatalogSeedValues(schemaTabs, catalogValues[0] || []);
-    if (values.length > 1) catalog.getRange(2, 1, values.length - 1, values[0].length).setValues(values.slice(1));
+    if (values.length > 1) catalog.getRange(1, 1, values.length, values[0].length).setValues(values);
   }
   return plan;
 }
