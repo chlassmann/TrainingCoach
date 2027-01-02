@@ -332,6 +332,15 @@ function effectiveBatchSize(batchSize = MAX_FAST_BATCH) {
   return Date.now() < ruleSafeBatchesUntil ? Math.min(batchSize, MAX_RULE_SAFE_BATCH) : batchSize;
 }
 
+/** @param {any} write @returns {string} */
+function writeTarget(write) {
+  const name = String(write?.update?.name || write?.delete || '');
+  const match = /\/tables\/([^/]+)(?:\/chunks\/([^/]+))?$/.exec(name);
+  if (!match) return '';
+  const operation = write?.delete ? 'delete' : (write?.updateTransforms || []).some((t) => t.fieldPath === 'createdAt') ? 'create' : 'update';
+  return `${operation} ${match[1]}${match[2] ? `/${match[2]}` : ''}`;
+}
+
 /**
  * Commit Firestore writes in bounded batches with limited concurrency.
  * @param {string} idToken
@@ -349,12 +358,21 @@ async function commitWrites(idToken, writes, batchSize = MAX_FAST_BATCH, context
   const indexed = writes.map((w, i) => ({ w, i }));
   /** @param {Array<{w: any, i: number}>} batch @param {string} label */
   const send = async (batch, label) => {
-    const res = await fsFetchJson(
-      COMMIT_URL,
-      idToken,
-      { method: 'POST', body: JSON.stringify({ writes: batch.map((x) => x.w) }) },
-      label
-    );
+    let res;
+    try {
+      res = await fsFetchJson(
+        COMMIT_URL,
+        idToken,
+        { method: 'POST', body: JSON.stringify({ writes: batch.map((x) => x.w) }) },
+        label
+      );
+    } catch (err) {
+      if (err instanceof FirestoreApiError && err.status === 403) {
+        const targets = batch.map((x) => writeTarget(x.w)).filter(Boolean).slice(0, 3);
+        if (targets.length) err.message += ` [${targets.join(', ')}]`;
+      }
+      throw err;
+    }
     noteFsUsage(label, 0, batch.length);
     const wr = Array.isArray(res?.writeResults) ? res.writeResults : [];
     batch.forEach((x, k) => {
@@ -1110,6 +1128,8 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
   const createInfo = [];
   /** Chunk updates/deletes: no rule lookups -> large batches. */
   const chunkWrites = [];
+  /** @type {Map<number, { tableId: string, chunkIndex: number }>} deletes by chunkWrites index */
+  const chunkDeleteInfo = new Map();
   /** Updates/touches of existing TableMeta docs: committed LAST, so a reader that sees the new `updatedAt` also sees the new chunks. */
   const metaUpdateWrites = [];
   /** @type {Array<{ tableId: string, next: any, writeRef: { list: any[], idx: number, tIdx: number } | null }>} */
@@ -1174,6 +1194,7 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
     // Delete any trailing chunks that are no longer needed after row deletion / clear
     for (const oldIdx of prevChunks) {
       if (!nextChunks.has(oldIdx)) {
+        chunkDeleteInfo.set(chunkWrites.length, { tableId: payload.tableId, chunkIndex: oldIdx });
         chunkWrites.push({
           delete: `${DOCS_ROOT}/users/${uid}/tables/${payload.tableId}/chunks/${toChunkId(oldIdx)}`,
         });
@@ -1303,7 +1324,28 @@ export async function saveTablesToFirestore(idToken, uid, tables, persistedState
       });
     }
   });
-  await commitWrites(idToken, chunkWrites, MAX_FAST_BATCH, 'writeTableChunks', 3);
+  await commitWrites(idToken, chunkWrites, MAX_FAST_BATCH, 'writeTableChunks', 3, (idxs) => {
+    for (const i of idxs) {
+      const info = chunkDeleteInfo.get(i);
+      if (!info) continue;
+      const cur = persistedState.get(info.tableId);
+      if (!cur) continue;
+      const next = {
+        ...cur,
+        chunkHashes: new Map(cur.chunkHashes),
+        existingChunks: new Set(cur.existingChunks),
+        chunkSizes: new Map(cur.chunkSizes || []),
+        chunkIndexes: Array.isArray(cur.chunkIndexes) ? cur.chunkIndexes.slice() : cur.chunkIndexes,
+        chunks: cur.chunks instanceof Map ? new Map(cur.chunks) : cur.chunks,
+      };
+      next.chunkHashes.delete(info.chunkIndex);
+      next.existingChunks.delete(info.chunkIndex);
+      next.chunkSizes.delete(info.chunkIndex);
+      if (Array.isArray(next.chunkIndexes)) next.chunkIndexes = next.chunkIndexes.filter((idx) => idx !== info.chunkIndex);
+      if (next.chunks instanceof Map) next.chunks.delete(info.chunkIndex);
+      persistedState.set(info.tableId, next);
+    }
+  });
   const updateResults = await commitWrites(idToken, metaUpdateWrites, MAX_FAST_BATCH, 'writeTableMeta', 3);
 
   for (const p of pending) {

@@ -219,8 +219,7 @@ service cloud.firestore {
             isValidId(userId) &&
             isValidId(tableId) &&
             isValidId(chunkId) &&
-            existing().ownerId == request.auth.uid &&
-            existing().tableId == tableId;
+            (resource == null || (existing().ownerId == request.auth.uid && existing().tableId == tableId));
         }
       }
     }
