@@ -123,6 +123,32 @@ export function equipmentCatalogMigrationPlan(configValues, catalogValues) {
 }
 
 /**
+ * @param {any[][]} values
+ * @param {number} width
+ * @returns {string[][]}
+ */
+function normalizedSeedRows(values, width) {
+  const rows = values.map((row) => Array.from({ length: width }, (_, index) => String(row?.[index] ?? '')));
+  while (rows.length && rows[rows.length - 1].every((value) => value === '')) rows.pop();
+  return rows;
+}
+
+/**
+ * @param {any[][]} catalogValues
+ * @param {any[][]} seedValues
+ * @returns {boolean}
+ */
+function isHeaderlessDefaultSeed(catalogValues, seedValues) {
+  if (!Array.isArray(catalogValues) || !Array.isArray(seedValues) || seedValues.length < 2) return false;
+  const width = catalogValues.concat(seedValues).reduce((max, row) => Math.max(max, Array.isArray(row) ? row.length : 0), 0);
+  if (!width) return false;
+  const expected = normalizedSeedRows(seedValues.slice(1), width);
+  const actual = normalizedSeedRows(catalogValues, width);
+  if (actual.length && actual[0].every((value) => value === '')) actual.shift();
+  return JSON.stringify(actual) === JSON.stringify(expected);
+}
+
+/**
  * @param {any} runtime
  * @param {Array<{tab:string,columns?:Array<{name:string}>}>} schemaTabs
  * @returns {{seed:boolean,mark:boolean}}
@@ -134,6 +160,11 @@ export function applyEquipmentCatalogSeed(runtime, schemaTabs) {
   const catalogValues = catalog._getRawMatrix();
   const configValues = config._getRawMatrix();
   const plan = equipmentCatalogMigrationPlan(configValues, catalogValues);
+  const defaultValues = equipmentCatalogSeedValues(schemaTabs);
+  if (isHeaderlessDefaultSeed(catalogValues, defaultValues)) {
+    catalog.getRange(1, 1, defaultValues.length, defaultValues[0].length).setValues(defaultValues);
+    return { seed: true, mark: plan.mark };
+  }
   if (plan.seed) {
     const values = equipmentCatalogSeedValues(schemaTabs, catalogValues[0] || []);
     if (values.length > 1) catalog.getRange(1, 1, values.length, values[0].length).setValues(values);

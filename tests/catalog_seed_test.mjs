@@ -112,3 +112,40 @@ test('the runtime migration is idempotent and respects an intentional clear afte
   catalog.getRange(2, 1, 279, catalog.getLastColumn()).clearContent();
   assert.deepEqual(applyEquipmentCatalogSeed(runtime, schemaTabs), { seed: false, mark: false });
 });
+
+test('the migration repairs only the exact headerless default seed left by the old writer', () => {
+  const dist = assembleDist();
+  const defaultEquipment = equipmentCatalogSeedValues(schemaTabs);
+  const tabs = buildDefaultSeedTabs(schemaTabs, '2027-01-01T00:00:00.000Z').map((tab, index) => ({
+    ...tab,
+    values: tab.title === 'EquipmentCatalog' ? defaultEquipment.slice(1).map((row) => row.slice()) : tab.values,
+    sheetId: index + 1,
+    tableId: tab.title,
+    rowCount: 1000,
+    colCount: Math.max(26, (tab.values[0] || []).length + 5),
+  }));
+  const runtime = createGasRuntimeFromSnapshot(dist.files, {
+    meta: { spreadsheetId: 'firestore:u1', title: 'Test', timeZone: 'Europe/Berlin', tabs: [] },
+    tabs,
+    system: {},
+    persistedState: new Map(),
+    syncCursor: 'C1',
+  }, 'owner@example.com');
+  const catalog = runtime.spreadsheet.getSheetByName('EquipmentCatalog');
+  assert.equal(runtime.context.api_catalogSearch('', '').data.devices.length, 0);
+  assert.deepEqual(applyEquipmentCatalogSeed(runtime, schemaTabs), { seed: true, mark: false });
+  assert.deepEqual(catalog._getRawMatrix(), defaultEquipment);
+  assert.equal(runtime.context.api_catalogSearch('', '').data.devices.length, 279);
+  assert.deepEqual(applyEquipmentCatalogSeed(runtime, schemaTabs), { seed: false, mark: false });
+
+  const blankHeader = defaultEquipment[0].map(() => '');
+  catalog._replaceData([blankHeader, ...defaultEquipment.slice(1).map((row) => row.slice())]);
+  assert.deepEqual(applyEquipmentCatalogSeed(runtime, schemaTabs), { seed: true, mark: false });
+  assert.deepEqual(catalog._getRawMatrix(), defaultEquipment);
+
+  const custom = defaultEquipment.slice(1).map((row) => row.slice());
+  custom[0][1] = 'custom';
+  catalog._replaceData(custom);
+  assert.deepEqual(applyEquipmentCatalogSeed(runtime, schemaTabs), { seed: false, mark: false });
+  assert.deepEqual(catalog._getRawMatrix(), custom);
+});
