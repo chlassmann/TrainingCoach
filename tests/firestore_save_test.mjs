@@ -252,6 +252,57 @@ test('empty stored chunks do not shift the layout', () => {
   assert.deepEqual(layoutFromPrevious({ chunkSizes: new Map([[0, 0], [1, 150], [2, 20]]) }), { start: 1, sizes: [150] });
 });
 
+test('a retry after a meta failure does not write to a chunk whose delete already committed', async () => {
+  const state = new Map();
+  const existing = new Set();
+  let failNextMeta = false;
+  const m = mockFetch((body) => {
+    for (const w of body.writes) {
+      const name = w.update?.name || w.delete || '';
+      if (!name.includes('/chunks/')) continue;
+      const creates = w.updateTransforms?.some((t) => t.fieldPath === 'createdAt');
+      if (!creates && !existing.has(name)) return { status: 403, body: { error: { message: 'Missing or insufficient permissions' } } };
+      if (w.delete) existing.delete(name);
+      else existing.add(name);
+    }
+    if (failNextMeta && body.writes.some((w) => w.update && !w.update.name.includes('/chunks/'))) {
+      failNextMeta = false;
+      return { status: 500, body: { error: { message: 'meta unavailable' } } };
+    }
+    return {};
+  });
+  try {
+    await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: table(450) }], state);
+    const after = [HEADER, ...table(450).slice(1 + 150)];
+    failNextMeta = true;
+    await assert.rejects(saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: after, headDeleted: 150 }], state));
+    await saveTablesToFirestore('tok', 'u1', [{ title: 'AppLog', values: after }], state);
+    assert.deepEqual(state.get('AppLog').chunkIndexes, [1, 2]);
+  } finally {
+    m.restore();
+  }
+});
+
+test('a chunk permission error names the operation and target without exposing the user path', async () => {
+  const state = new Map();
+  let m = mockFetch(() => {});
+  await saveTablesToFirestore('tok', 'u1', [{ title: 'WeekPlan', values: table(3) }], state);
+  m.restore();
+  m = mockFetch(() => ({ status: 403, body: { error: { message: 'Missing or insufficient permissions' } } }));
+  try {
+    await assert.rejects(
+      saveTablesToFirestore('tok', 'u1', [{ title: 'WeekPlan', values: table(3, 'y') }], state),
+      (err) => {
+        assert.match(err.message, /update WeekPlan\/c_0000/);
+        assert.doesNotMatch(err.message, /users\/u1/);
+        return true;
+      }
+    );
+  } finally {
+    m.restore();
+  }
+});
+
 // A save that failed after some creates were committed must not "create" those docs again on the retry: the update rule refuses a
 // new createdAt, so the retry failed forever and the edits were dropped after 3 attempts.
 test('a retry after a partly committed save updates the already created docs instead of re-creating them', async () => {
