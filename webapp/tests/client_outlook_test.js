@@ -130,6 +130,9 @@ test('manual week re-plan: startReplan enqueues horizon_update under a fresh opI
   const bad = { call: () => Promise.resolve({ err: { code: 'VALIDATION', msg: 'Datum ungültig.' } }) };
   await new Promise((res) => { let n = 0; TcOutlook.startReplan(bad, () => { if (++n === 2) res(undefined); }); });
   assert.strictEqual(st.err, 'Datum ungültig.');
+  const failed = { call: () => Promise.reject(new Error('Firestore: Schreibrecht fehlt')) };
+  await new Promise((res) => { let n = 0; TcOutlook.startReplan(failed, () => { if (++n === 2) res(undefined); }); });
+  assert.strictEqual(st.err, 'Firestore: Schreibrecht fehlt');
 });
 
 test('B4 offerReplan: reports the actual operation status (env.err, created:false), not a blanket success', async () => {

@@ -350,6 +350,15 @@ test('error-only sheet log: an ERROR (not info/warn) is written to AppLog once a
   assert.strictEqual(appLogRows(h).length, 1, 'the buffer is emptied by a flush: no duplicate on a second flush');
 });
 
+test('Api_guard_ keeps the concrete cause in the owner-facing INTERNAL response', () => {
+  const h = harness(EUR);
+  const env = h.run("Api_guard_(function () { throw new Error('konkrete Ursache'); }, 'api_boom')");
+  assert.strictEqual(env.ok, false);
+  assert.strictEqual(env.err.code, 'INTERNAL');
+  assert.strictEqual(env.err.msg, 'konkrete Ursache');
+  assert.strictEqual(env.retryable, true);
+});
+
 test('error-only sheet log: lock busy or missing AppLog tab never throws and never loses the Cloud Logging entry', () => {
   const h = harness(EUR);
   h.lockState.held = true; /* another run holds the lock; our context does not hold it either (hasLock mirrors held, so simulate "other holder") */

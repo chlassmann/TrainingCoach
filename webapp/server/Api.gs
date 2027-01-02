@@ -216,7 +216,7 @@ function Api_guard_(fn, name) {
       env = Api_env_(false, null, { code: 'CONFIG_MISSING', msg: String(e && e.message ? e.message : e) }, false);
     } else {
       Api_log_('ERROR', name, String(e && e.stack ? e.stack : e), {});
-      env = Api_env_(false, null, { code: 'INTERNAL' }, true);
+      env = Api_env_(false, null, { code: 'INTERNAL', msg: String(e && e.message ? e.message : e || '').slice(0, 300) || undefined }, true);
     }
   }
   var ms = Date.now() - t0;
