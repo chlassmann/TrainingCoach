@@ -454,6 +454,24 @@ var TcSafety = (function () {
     restoreRemote();
   }
 
+  /** @returns {boolean} */
+  function adoptBootstrap() {
+    if (!ctx || (current && current.date === ctx.isoToday()) || carriedPain()) return false;
+    var b = ctx.bootstrap ? ctx.bootstrap() : null;
+    var rs = b && b.readinessState;
+    if (!rs || rs.flag !== false || String(rs.sessionId == null ? '' : rs.sessionId).trim()) return false;
+    var code = String(rs.code || '');
+    var sleep = String(rs.sleep || '');
+    var energy = Number(rs.energy);
+    if (!/^[AB][12]$/.test(code) || code !== buildCode(sleep, energy, false)) return false;
+    var res = evaluate({ sleep: sleep, energy: energy, flag: false, keywords: keywords() });
+    if (res.code !== code || res.branch !== 'ok' || res.blocked || res.painMode) return false;
+    current = { date: ctx.isoToday(), code: res.code, branch: res.branch, blocked: false, noProgression: res.noProgression,
+      modifier: res.modifier, painMode: null, overridden: false, answers: null };
+    try { ctx.lsSet(STATE_KEY, JSON.stringify(current)); } catch { /* storage full: state stays in memory */ }
+    return true;
+  }
+
   /**
    * One-click normal readiness commit (no warning flag). Fails closed (D7):
    * - If today's readiness is already committed cleanly, returns it without enqueueing a duplicate op.
@@ -491,8 +509,8 @@ var TcSafety = (function () {
     return { ok: true, state: current };
   }
 
-  /** The flow shell changed an answer outside this module (gym, time): redraw the select/saved view, the selection stays. */
-  function refresh() { if (refreshFn) refreshFn(); }
+  /** The flow shell changed an answer outside this module (gym, time): redraw the select/saved view, the selection stays. @param {boolean} [adopt] */
+  function refresh(adopt) { if (adopt === true && adoptBootstrap()) render(); else if (refreshFn) refreshFn(); }
   function reopen() { if (reopenFn) reopenFn(); }
   /** @returns {string} select | questions | result | saved */
   function getView() { return viewName; }
