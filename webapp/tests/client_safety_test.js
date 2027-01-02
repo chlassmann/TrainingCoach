@@ -302,6 +302,21 @@ test('D166: today\'s synced readiness prefills the sleep/energy chips (user repo
   assert.strictEqual(buttons(w.root, 'B: 6 bis 7 Std.')[0].attrs['aria-pressed'], 'false', 'no bootstrap readiness: empty chips as before');
 });
 
+test('confirmed bootstrap readiness restores the quick-start state without a duplicate readiness op', () => {
+  const boot = { readinessState: { code: 'B2', sleep: 'B', energy: 2, flag: false, sessionId: '' } };
+  const u = flowUi({ open: [] }, boot);
+  assert.strictEqual(S.getState(), null, 'prefill alone does not commit or unlock');
+  S.refresh();
+  assert.strictEqual(S.getState(), null, 'a routine redraw does not overwrite manual input');
+  S.refresh(true);
+  assert.strictEqual(S.getState().code, 'B2');
+  assert.strictEqual(S.getState().blocked, false);
+  assert.strictEqual(S.getState().painMode, null);
+  assert.strictEqual(u.q.length, 0, 'the durable bootstrap row is not enqueued again');
+  assert.strictEqual(S.quickCommit({ sleep: 'B', energy: 2 }).ok, true);
+  assert.strictEqual(u.q.length, 0, 'quickCommit reuses the restored state');
+});
+
 test('BodyMetrics sleep prefill: bodyToday.sleepMin prefills sleep chip (A/B/C) at init and after async bootstrap refresh without overwriting manual taps', () => {
   assert.strictEqual(S.sleepGradeFromMinutes(450), 'A');
   assert.strictEqual(S.sleepGradeFromMinutes(420), 'A');

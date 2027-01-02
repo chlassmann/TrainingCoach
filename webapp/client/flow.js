@@ -310,7 +310,8 @@ var TcFlow = (function () {
       if (otherMsg) otherMsg.textContent = '';
       otherOpen = false; setGym(v);
     }
-    function refreshSafety() { var s = ctx.safety && ctx.safety(); if (s && s.refresh) s.refresh(); renderQuickStart(); renderDetailsCards(); }
+    /** @param {boolean} [adoptReadiness] */
+    function refreshSafety(adoptReadiness) { var s = ctx.safety && ctx.safety(); if (s && s.refresh) s.refresh(adoptReadiness === true); renderQuickStart(); renderDetailsCards(); }
     /** @param {string} id */
     function setGym(id) { if (!gymRe().test(id)) return; var a = answers(); a.gym = id; save(); preload(); refreshSafety(); }
     /** @param {number} m */
@@ -791,8 +792,8 @@ var TcFlow = (function () {
       }, function () { /* offline: derived gym chips stay */ });
       if (typeof setInterval === 'function') { var t = /** @type {any} */ (setInterval(nudge, 4000)); if (t && typeof t.unref === 'function') t.unref(); }
     }
-    /** A fresher bootstrap arrived: gym options and the plan inputs may have changed. */
-    function onBootstrap() { preload(); refreshSafety(); }
+    /** A fresher bootstrap arrived: gym options and the plan inputs may have changed. @param {boolean} [adoptReadiness] */
+    function onBootstrap(adoptReadiness) { preload(); refreshSafety(adoptReadiness !== false); }
     function onOfflineChange() { renderQuickStart(); renderDetailsCards(); }
     function onQueueChange() { renderDetailsCards(); }
 

@@ -394,7 +394,7 @@
     if (d) lastBoot = d;
     if (!cached && d && d.serverBuildId && d.serverBuildId !== BUILD_ID) banner('build', 'Der Server hat eine neuere Version. Bitte neu laden, sobald die Warteschlange leer ist.', true);
     $('bootstrapInfo').textContent = d ? ('Plan geladen' + (cached ? ' (Zwischenspeicher, wird geprüft)' : '') + ' · Stand ' + (env.serverTs || '?')) : 'Kein Plan verfügbar';
-    if (d && flow) flow.onBootstrap(); /*  fresher gym list and plan inputs */
+    if (d && flow) flow.onBootstrap(!cached); /*  fresher gym list and plan inputs */
   }
   function bootstrap() {
     if (isOffline()) {

@@ -589,6 +589,51 @@ test('E-2.2 flow: the "Anweisung" button is on the Heute and Woche panels (44px 
     wCol.flow.start(); await tick();
     assert.ok(findId(tabCol, 'flow-fold-offline'), 'ensureHojeSlot works when children has no .filter()');
   }]);
+  queue.push(['Schnellstart übernimmt nur eine bestätigte normale Bootstrap-Bereitschaft und startet tatsächlich', async () => {
+    /** @type {any} */ const boot = Object.assign({}, BOOT, { readinessState: null });
+    const w = wire({ boot });
+    w.flow.start(); await tick();
+    assert.strictEqual(TcSafety.getState(), null);
+    assert.strictEqual(findId(w.doc.getElementById('tab-heute'), 'flow-qs-btn'), null);
+    boot.readinessState = { code: 'B2', sleep: 'B', energy: 2, flag: false, sessionId: '' };
+    w.flow.onBootstrap(false); await tick();
+    assert.strictEqual(TcSafety.getState(), null, 'a cached bootstrap does not unlock');
+    assert.strictEqual(findId(w.doc.getElementById('tab-heute'), 'flow-qs-btn'), null);
+    w.flow.onBootstrap(true); await tick();
+    const qsBtn = findId(w.doc.getElementById('tab-heute'), 'flow-qs-btn');
+    assert.ok(qsBtn, 'confirmed normal bootstrap readiness restores Schnellstart');
+    assert.strictEqual(TcSafety.getState().code, 'B2');
+    qsBtn.listeners.click[0](); await tick(); await tick();
+    assert.strictEqual(w.flow.getStage(), 'run');
+    assert.ok(w.q.some((o) => o.type === 'session_start'), 'the click starts a session');
+    assert.strictEqual(w.q.filter((o) => o.type === 'readiness').length, 0, 'no duplicate readiness op');
+    const rejected = [
+      null,
+      { code: 'B2!', sleep: 'B', energy: 2, flag: true, sessionId: '' },
+      { code: 'B2', sleep: 'B', energy: 2, flag: false, sessionId: 'S_123' },
+      { code: 'C3', sleep: 'C', energy: 3, flag: false, sessionId: '' },
+      { code: 'A3', sleep: 'A', energy: 3, flag: false, sessionId: '' }
+    ];
+    for (const readinessState of rejected) {
+      const bad = wire({ boot: Object.assign({}, BOOT, { readinessState }) });
+      bad.flow.start(); bad.flow.onBootstrap(); await tick();
+      assert.strictEqual(TcSafety.getState(), null, JSON.stringify(readinessState));
+      assert.strictEqual(findId(bad.doc.getElementById('tab-heute'), 'flow-qs-btn'), null);
+      assert.strictEqual(bad.startRunner(), false);
+    }
+    for (const local of [
+      { date: TODAY, code: 'B2!', blocked: true, painMode: null },
+      { date: '2026-11-09', code: 'B2!', blocked: false, painMode: { region: 'Knie' } }
+    ]) {
+      const blocked = wire({
+        store: new Map([['tc.safety.v1', JSON.stringify(local)]]),
+        boot: Object.assign({}, BOOT, { readinessState: { code: 'B2', sleep: 'B', energy: 2, flag: false, sessionId: '' } })
+      });
+      blocked.flow.start(); blocked.flow.onBootstrap(); await tick();
+      assert.strictEqual(findId(blocked.doc.getElementById('tab-heute'), 'flow-qs-btn'), null);
+      assert.strictEqual(blocked.startRunner(), false);
+    }
+  }]);
   queue.push(['Während des Trainings bleibt das Burgermenü nutzbar, Tab-Wechsel erhält die Einheit und Escape schließt das Menü', async () => {
     const w = wire({
       store: new Map([['tc.safety.v1', JSON.stringify({ date: TODAY, code: 'B2', blocked: false, painMode: null })]]),

@@ -693,7 +693,7 @@ var TcOutlook = (function () {
       st.replanning = false;
       if (env && env.err) { st.err = (env.err && env.err.msg) || 'Wochenplan konnte nicht angestoßen werden.'; st.msg = ''; } else { st.err = ''; st.msg = 'Wochenplan neu berechnet — der Vorschlag erscheint in der Woche.'; }
       rerender();
-    }).catch(function () { st.replanning = false; st.msg = ''; st.err = 'Wochenplan konnte nicht angestoßen werden.'; rerender(); });
+    }).catch(function (/** @type {any} */ err) { st.replanning = false; st.msg = ''; st.err = (err && err.message) || 'Wochenplan konnte nicht angestoßen werden.'; rerender(); });
   }
 
   /** P8: manual deload trigger for a specific week (per-week checkbox) or today (legacy 2-arg call). @param {any} ctx @param {() => void} rerender @param {string=} weekStart */
